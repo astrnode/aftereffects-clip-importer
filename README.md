@@ -68,6 +68,15 @@ The reader follows the embedded SQLite layer tree and external tile references. 
 
 The Python viewer and reader remain available as development references. The desktop binaries embed the web UI, and their rendering and After Effects export path run entirely through Rust.
 
+## Contribution workflow
+
+Open feature and fix PRs against `develop`, the default branch. Both `develop` and `main` require pull requests and a passing Rust workspace CI check. Use a merge commit for releases to keep their history connected to `develop`.
+
+1. Start a release branch from the latest `develop`. For a hotfix release, start from `main`.
+2. Bump the desktop version in `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, then refresh `Cargo.lock` with `cargo check --workspace`. Use a stable version newer than the one on `main`.
+3. Open a PR from `release/<version>` in this repository to `main`. Merge it with a merge commit after `validate` and `release-source` pass.
+4. Open a PR from `main` back to `develop` and use a merge commit to bring back the release changes.
+
 ## License
 
 Copyright © 2026 Mohammed Almeraikhi. Distributed under the [GNU General Public License, version 3](LICENSE).
