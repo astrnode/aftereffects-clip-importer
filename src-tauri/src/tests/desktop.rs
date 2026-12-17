@@ -59,6 +59,11 @@ fn desktop_commands_open_switch_preview_and_query_the_document() -> Result<()> {
 
 #[test]
 fn desktop_launch_validates_requests_and_handles_file_arguments() -> Result<()> {
+    let (initial, startup_error) = launch(std::iter::empty())?;
+    assert!(startup_error.is_none());
+    assert!(initial.session.lock().unwrap().is_none());
+    assert!(initial.handoff.lock().unwrap().is_none());
+
     let folder = tempfile::tempdir()?;
     let result = folder.path().join("result.json");
     let request = folder.path().join("request.json");
@@ -230,5 +235,26 @@ fn desktop_commands_report_unavailable_viewer_state() -> Result<()> {
                 .all(|error| error.as_deref() == Some("Viewer state is unavailable."))
         );
     });
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn handoff_can_retry_after_the_script_path_cannot_be_serialized() -> Result<()> {
+    use std::os::unix::ffi::OsStringExt;
+    let folder = tempfile::tempdir()?;
+    let request = folder.path().join("request.json");
+    let result = folder.path().join("result.json");
+    write_request(&request, 1, &result, None)?;
+
+    let mut handoff = Handoff::open(&request)?;
+    let invalid = folder.path().join(OsString::from_vec(vec![0xff]));
+    assert!(handoff.reply("ready", Some(&invalid), None).is_err());
+    assert!(!result.exists());
+    assert!(!handoff.finished);
+
+    let script = folder.path().join("Import into After Effects.jsx");
+    handoff.reply("ready", Some(&script), None)?;
+    assert!(result.is_file());
     Ok(())
 }

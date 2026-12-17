@@ -22,3 +22,6 @@ tempfile = "3"
 
 [dev-dependencies]
 tauri = { version = "2.12.7", features = ["test"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11-dl = "2.21"

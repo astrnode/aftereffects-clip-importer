@@ -440,3 +440,159 @@ fn an_empty_cel_selection_curve_creates_no_exposures() -> Result<()> {
     assert!(document.metadata.tracks[0].exposures.is_empty());
     Ok(())
 }
+
+fn replace_external_data(
+    clip: &Path,
+    identifier: &[u8],
+    replace: impl FnOnce(&[u8]) -> Vec<u8>,
+) -> Result<()> {
+    let mut bytes = fs::read(clip)?;
+    let mut offset = 24;
+    while offset + 16 <= bytes.len() {
+        let length = u64::from_be_bytes(bytes[offset + 8..offset + 16].try_into()?) as usize;
+        let body = offset + 16;
+        let end = body + length;
+        if &bytes[offset..offset + 8] == b"CHNKExta" {
+            let id_length = u64::from_be_bytes(bytes[body..body + 8].try_into()?) as usize;
+            let id_end = body + 8 + id_length;
+            if &bytes[body + 8..id_end] == identifier {
+                let data = replace(&bytes[id_end + 8..end]);
+                let length = (id_end + 8 - body + data.len()) as u64;
+                bytes[offset + 8..body].copy_from_slice(&length.to_be_bytes());
+                bytes[id_end..id_end + 8].copy_from_slice(&(data.len() as u64).to_be_bytes());
+                bytes.splice(id_end + 8..end, data);
+                let size = bytes.len() as u64;
+                bytes[8..16].copy_from_slice(&size.to_be_bytes());
+                fs::write(clip, bytes)?;
+                return Ok(());
+            }
+        }
+        offset = end;
+    }
+    anyhow::bail!("Synthetic CLIP fixture is missing the requested external data.")
+}
+
+#[test]
+fn undrawn_blocks_and_empty_vectors_remain_transparent() -> Result<()> {
+    let root = TempDir::new()?;
+    let path = source(root.path())?;
+    replace_external_data(&path, b"first-tile", |data| {
+        let mut data = data.to_vec();
+        data[62..66].fill(0);
+        data
+    })?;
+    replace_external_data(&path, b"vector", |_| Vec::new())?;
+    let document = Arc::new(Document::open(path, None)?);
+    let mut renderer = Renderer::new(document, false)?;
+    assert!(renderer.layer(3)?.is_empty());
+    assert!(renderer.layer(6)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn camera_without_keyframes_uses_the_saved_static_placement() -> Result<()> {
+    let root = TempDir::new()?;
+    let path = fixture_with_database(root.path(), |db| {
+        install_camera(db)?;
+        db.execute_batch(
+            "UPDATE Layer SET LayerUuid = 'camera' WHERE MainId = 8;
+             UPDATE Track SET TrackNextIndex = 3 WHERE MainId = 2;
+             INSERT INTO Track VALUES (3, 0, 2005, 'camera', NULL, 0);",
+        )?;
+        Ok(())
+    })?;
+    let document = Document::open(path, None)?;
+    assert_eq!(document.metadata.camera_size, Some([12, 8]));
+    assert_eq!(document.camera_outline(0), document.camera_outline(5));
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn cli_removes_the_partial_png_after_a_file_write_fails() -> Result<()> {
+    use flate2::{Compression, write::ZlibEncoder};
+    use std::io::Write;
+
+    let root = TempDir::new()?;
+    let clip = fixture_with_database(root.path(), |db| {
+        let mut attribute: Vec<u8> = db.query_row(
+            "SELECT Attribute FROM Offscreen WHERE MainId = 1",
+            [],
+            |row| row.get(0),
+        )?;
+        for (offset, value) in [(38, 1024_u32), (42, 1024), (46, 4), (50, 4)] {
+            attribute[offset..offset + 4].copy_from_slice(&value.to_be_bytes());
+        }
+        db.execute(
+            "UPDATE Offscreen SET Attribute = ?1 WHERE MainId = 1",
+            [&attribute],
+        )?;
+        db.execute_batch("UPDATE Canvas SET CanvasWidth = 1024, CanvasHeight = 1024;")?;
+        Ok(())
+    })?;
+
+    let mut blocks = Vec::new();
+    let mut random = 7_u32;
+    for index in 0..16_u32 {
+        let pixels: Vec<u8> = (0..256 * 256 * 5)
+            .map(|_| {
+                random ^= random << 13;
+                random ^= random >> 17;
+                random ^= random << 5;
+                random as u8
+            })
+            .collect();
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+        encoder.write_all(&pixels)?;
+        let compressed = encoder.finish()?;
+        let length = compressed.len() as u32;
+        for field in [112 + length, 19] {
+            blocks.extend_from_slice(&field.to_be_bytes());
+        }
+        for unit in "BlockDataBeginChunk".encode_utf16() {
+            blocks.extend_from_slice(&unit.to_be_bytes());
+        }
+        for field in [index, pixels.len() as u32, 256, 256, 1, length + 4] {
+            blocks.extend_from_slice(&field.to_be_bytes());
+        }
+        blocks.extend_from_slice(&length.to_le_bytes());
+        blocks.extend_from_slice(&compressed);
+        blocks.extend_from_slice(&[0; 4]);
+        for unit in "BlockDataEndChunk".encode_utf16() {
+            blocks.extend_from_slice(&unit.to_be_bytes());
+        }
+    }
+    replace_external_data(&clip, b"first-tile", |_| blocks)?;
+    let complete = root.path().join("complete.png");
+    let good = Command::new(env!("CARGO_BIN_EXE_clip-render"))
+        .args(["layer"])
+        .arg(&clip)
+        .arg(&complete)
+        .args(["--layer", "3"])
+        .output()?;
+    assert!(
+        good.status.success(),
+        "{}",
+        String::from_utf8_lossy(&good.stderr)
+    );
+    assert!(complete.metadata()?.len() > 2 * 1024 * 1024);
+
+    let partial = root.path().join("partial.png");
+    let failure = Command::new("bash")
+        .env("LC_ALL", "C")
+        .args([
+            "-c",
+            "trap '' XFSZ; ulimit -f 2048; exec \"$@\"",
+            "limited-output",
+        ])
+        .arg(env!("CARGO_BIN_EXE_clip-render"))
+        .args(["layer"])
+        .arg(&clip)
+        .arg(&partial)
+        .args(["--layer", "3"])
+        .output()?;
+    assert!(!failure.status.success());
+    assert!(String::from_utf8_lossy(&failure.stderr).contains("File too large"));
+    assert!(!partial.exists());
+    Ok(())
+}

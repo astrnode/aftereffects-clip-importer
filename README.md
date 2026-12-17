@@ -83,7 +83,7 @@ mkdir -p coverage
 cargo llvm-cov --locked --workspace --lcov --output-path coverage/rust.lcov
 ```
 
-On Linux, CI also exercises the native open and export dialogs with `xvfb`, `xauth`, and `xdotool` installed. Prefix the Cargo command with `CLIP_IMPORTER_NATIVE_TESTS=1 GTK_USE_PORTAL=0 xvfb-run -a` to include those checks locally. The coverage workflow uses Rust 1.99.0.
+On Linux, CI also exercises the native open and export dialogs with `xvfb`, `xauth`, `xdotool`, and `dbus-daemon` installed. Prefix the Cargo command with `CLIP_IMPORTER_NATIVE_TESTS=1 GTK_USE_PORTAL=0 xvfb-run -a dbus-run-session --` to include those checks locally. The coverage workflow uses Rust 1.99.0.
 
 Use Node.js 24 for the viewer tests.
 
