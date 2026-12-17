@@ -2,6 +2,7 @@
 
 [![CI on develop](https://github.com/astrnode/aftereffects-clip-importer/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/astrnode/aftereffects-clip-importer/actions/workflows/ci.yml?query=branch%3Adevelop)
 [![GPL-3.0-only license](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
+[![Dependabot](https://img.shields.io/badge/Dependabot-enabled-025E8C?logo=dependabot&logoColor=white)](.github/dependabot.yml)
 [![Rust coverage on develop](https://codecov.io/gh/astrnode/aftereffects-clip-importer/branch/develop/graph/badge.svg?flag=rust)](https://app.codecov.io/gh/astrnode/aftereffects-clip-importer)
 
 Clip Importer opens Clip Studio Paint `.clip` files in a desktop window. Preview the timeline, inspect individual drawings, and import the original cel exposures as editable After Effects layers. The desktop app runs locally without Python, Clip Studio Paint, or a separate web server.
@@ -112,6 +113,8 @@ python tests/aftereffects/generate_fixture.py out/aftereffects-smoke
 Open an empty After Effects project and run the smoke script using **File → Scripts → Run Script File…**. It imports the package and checks the cut dimensions, camera keys, timing, book opacity, and footage reuse. For the desktop handoff smoke test, follow the [import steps](#import-into-after-effects) with your own `.clip` file and verify that the cut opens in the project that launched the importer. [Smoke script](tests/aftereffects/Smoke%20Import.jsx)
 
 ## Contribution workflow
+
+Dependabot checks Cargo, npm, pip, and GitHub Actions weekly. Minor and patch updates to `develop` merge automatically after required checks pass. Major updates require manual review.
 
 Open feature and fix PRs against `develop`, the default branch. Both `develop` and `main` require pull requests and passing CI. Use a merge commit for releases to keep their history connected to `develop`.
 
