@@ -9,3 +9,6 @@ __pycache__/
 node_modules/
 out/
 /target/
+
+/.coverage
+/coverage/

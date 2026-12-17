@@ -1,5 +1,9 @@
 # Clip Importer
 
+[![CI on develop](https://github.com/astrnode/aftereffects-clip-importer/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/astrnode/aftereffects-clip-importer/actions/workflows/ci.yml?query=branch%3Adevelop)
+[![GPL-3.0-only license](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
+[![Rust coverage on develop](https://codecov.io/gh/astrnode/aftereffects-clip-importer/branch/develop/graph/badge.svg?flag=rust)](https://app.codecov.io/gh/astrnode/aftereffects-clip-importer)
+
 Clip Importer opens Clip Studio Paint `.clip` files in a desktop window. Preview the timeline, inspect individual drawings, and import the original cel exposures as editable After Effects layers. The desktop app runs locally without Python, Clip Studio Paint, or a separate web server.
 
 ## Import into After Effects
@@ -68,9 +72,46 @@ The reader follows the embedded SQLite layer tree and external tile references. 
 
 The Python viewer and reader remain available as development references. The desktop binaries embed the web UI, and their rendering and After Effects export path run entirely through Rust.
 
+## Tests and coverage
+
+CI uploads separate Codecov reports for the Rust workspace (`rust`), the browser viewer JavaScript (`web`), and the Python reader and reference tools (`python`). The percentages measure code exercised by the tests on the CI runner. The After Effects host checks run separately on macOS or Windows. [Codecov reports](https://app.codecov.io/gh/astrnode/aftereffects-clip-importer)
+
+With `cargo-llvm-cov`, the Rust LLVM tools component, and the desktop build dependencies installed, run the Rust tests with coverage.
+
+```sh
+mkdir -p coverage
+cargo llvm-cov --locked --workspace --lcov --output-path coverage/rust.lcov
+```
+
+Use Node.js 24 for the viewer tests.
+
+```sh
+npm ci --ignore-scripts
+npm run coverage:web
+```
+
+With a Python virtual environment active, run the reader and reference tool tests.
+
+```sh
+python -m pip install -r requirements-test.txt
+mkdir -p coverage
+python -m coverage run --source=. -m unittest discover -s tests/python
+python -m coverage xml --include='clipbridge/*,tools/*' -o coverage/python.xml
+```
+
+### After Effects smoke test
+
+Generate the synthetic import package from the repository root. This uses the same import template as the exporter and needs no Clip Studio Paint file.
+
+```sh
+python tests/aftereffects/generate_fixture.py out/aftereffects-smoke
+```
+
+Open an empty After Effects project and run the smoke script using **File → Scripts → Run Script File…**. It imports the package and checks the cut dimensions, camera keys, timing, book opacity, and footage reuse. For the desktop handoff smoke test, follow the [import steps](#import-into-after-effects) with your own `.clip` file and verify that the cut opens in the project that launched the importer. [Smoke script](tests/aftereffects/Smoke%20Import.jsx)
+
 ## Contribution workflow
 
-Open feature and fix PRs against `develop`, the default branch. Both `develop` and `main` require pull requests and a passing Rust workspace CI check. Use a merge commit for releases to keep their history connected to `develop`.
+Open feature and fix PRs against `develop`, the default branch. Both `develop` and `main` require pull requests and passing CI. Use a merge commit for releases to keep their history connected to `develop`.
 
 1. Start a release branch from the latest `develop`. For a hotfix release, start from `main`.
 2. Bump the desktop version in `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, then refresh `Cargo.lock` with `cargo check --workspace`. Use a stable version newer than the one on `main`.
