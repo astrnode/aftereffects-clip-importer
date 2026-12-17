@@ -1,0 +1,39 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Clip Bridge",
+  "version": "0.1.0",
+  "identifier": "com.clipbridge.desktop",
+  "build": { "frontendDist": "../clipbridge/web" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Clip Bridge",
+        "width": 1160,
+        "height": 820,
+        "minWidth": 620,
+        "minHeight": 540,
+        "center": true,
+        "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' blob:; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      "capabilities": [
+        {
+          "identifier": "clipbridge-main",
+          "windows": ["main"],
+          "permissions": ["core:event:default"]
+        }
+      ]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg", "nsis"],
+    "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
+    "resources": { "../aftereffects/Clip Bridge.jsx": "After Effects/Clip Bridge.jsx" },
+    "windows": { "webviewInstallMode": { "type": "offlineInstaller" } }
+  }
+}

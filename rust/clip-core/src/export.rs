@@ -1,0 +1,352 @@
+use crate::{
+    camera::Camera,
+    document::{Cel, Document, Metadata, Track},
+    pixels::write_png,
+    render::{Renderer, ae_blend},
+};
+use anyhow::{Context, Result, anyhow, ensure};
+use serde::Serialize;
+use std::{
+    collections::{BTreeSet, HashSet},
+    fmt::Write as _,
+    fs::{self, File},
+    io::BufWriter,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+pub const IMPORT_SCRIPT: &str = "Import into After Effects.jsx";
+const TEMPLATE: &str = include_str!("../../../clipbridge/import_package.jsx");
+
+#[derive(Serialize)]
+struct ExportCel {
+    #[serde(flatten)]
+    cel: Cel,
+    file: String,
+    empty: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportTrack {
+    id: i64,
+    name: String,
+    kind: &'static str,
+    visible: bool,
+    opacity: f64,
+    blend: i64,
+    exposures: Vec<crate::document::Span>,
+    cels: Vec<ExportCel>,
+    ae_blend: &'static str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    camera_fixed: bool,
+}
+
+impl ExportTrack {
+    fn new(track: &Track, camera_fixed: bool) -> Self {
+        Self {
+            id: track.id,
+            name: track.name.clone(),
+            kind: track.kind,
+            visible: track.visible,
+            opacity: track.opacity,
+            blend: track.blend,
+            exposures: track.exposures.clone(),
+            cels: Vec::new(),
+            ae_blend: ae_blend(track.blend).unwrap_or("NORMAL"),
+            camera_fixed,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Manifest<'a> {
+    version: u32,
+    size: [u32; 2],
+    viewport: [i32; 4],
+    #[serde(flatten)]
+    timing: Timing<'a>,
+    tracks: Vec<ExportTrack>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    camera: Option<&'a Camera>,
+    warnings: &'a BTreeSet<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Timing<'a> {
+    name: &'a str,
+    canvas: [u32; 2],
+    crop: Option<[i32; 4]>,
+    timeline: &'a str,
+    timeline_id: i64,
+    fps: f64,
+    start: i32,
+    end: i32,
+    current: i32,
+}
+
+impl<'a> From<&'a Metadata> for Timing<'a> {
+    fn from(value: &'a Metadata) -> Self {
+        Self {
+            name: &value.name,
+            canvas: value.canvas,
+            crop: value.crop,
+            timeline: &value.timeline,
+            timeline_id: value.timeline_id,
+            fps: value.fps,
+            start: value.start,
+            end: value.end,
+            current: value.current,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct ExportResult {
+    pub script: PathBuf,
+    pub count: usize,
+    pub warnings: BTreeSet<String>,
+}
+
+#[derive(Serialize)]
+struct IndividualLayer {
+    id: i64,
+    name: String,
+    hierarchy: Vec<String>,
+    visible: bool,
+    opacity: f64,
+    file: String,
+}
+
+pub fn suggested_destination(parent: &Path, title: &str) -> PathBuf {
+    let folder = format!("{} - Clip Bridge", portable(title));
+    let mut candidate = parent.join(&folder);
+    for revision in 2.. {
+        if !candidate.exists() {
+            break;
+        }
+        candidate = parent.join(format!("{folder} {revision}"));
+    }
+    candidate
+}
+
+fn portable(name: &str) -> String {
+    let clean: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || "<>:\"/\\|?*#%".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let mut clean: String = clean
+        .trim_matches([' ', '.'])
+        .chars()
+        .scan(0, |size, c| {
+            *size += c.len_utf8();
+            (*size <= 100).then_some(c)
+        })
+        .collect();
+    while clean.ends_with([' ', '.']) {
+        clean.pop();
+    }
+    let stem = clean
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && matches!(stem.as_bytes()[3], b'1'..=b'9'))
+    {
+        clean.insert(0, '_');
+    }
+    if clean.is_empty() {
+        "Untitled".to_owned()
+    } else {
+        clean
+    }
+}
+
+fn unique(base: String, id: i64, taken: &mut HashSet<String>) -> String {
+    let mut name = base.clone();
+    if !taken.insert(name.to_lowercase()) {
+        name = format!("{base}-{id}");
+        for suffix in 2.. {
+            if taken.insert(name.to_lowercase()) {
+                break;
+            }
+            name = format!("{base}-{id}-{suffix}");
+        }
+    }
+    name
+}
+
+fn stage(destination: &Path, make: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    ensure!(
+        !destination.exists(),
+        "Export folder already exists: {}",
+        destination.display()
+    );
+    let parent = destination
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let temporary = tempfile::Builder::new()
+        .prefix(".clipbridge-")
+        .tempdir_in(parent)?;
+    make(temporary.path())?;
+    // Reserve the destination locally so concurrent exports cannot replace it.
+    fs::create_dir(destination).with_context(|| format!("Create {}", destination.display()))?;
+    let commit = || -> Result<()> {
+        for item in fs::read_dir(temporary.path())? {
+            let item = item?;
+            fs::rename(item.path(), destination.join(item.file_name()))?;
+        }
+        Ok(())
+    };
+    if let Err(error) = commit() {
+        let _ = fs::remove_dir_all(destination);
+        return Err(error);
+    }
+    Ok(())
+}
+
+pub fn export_package(
+    document: Arc<Document>,
+    destination: &Path,
+    crop: bool,
+) -> Result<ExportResult> {
+    let camera = document.camera.as_ref();
+    let mut renderer = match camera {
+        // Native camera renders can reveal artwork beyond the saved canvas.
+        Some(camera) => Renderer::for_viewport(
+            document.clone(),
+            camera.artwork_viewport(document.metadata.canvas)?,
+        ),
+        None => Renderer::new(document.clone(), crop)?,
+    };
+    let mut count = 0;
+    stage(destination, |root| {
+        let mut tracks = Vec::new();
+        let mut folders = HashSet::new();
+        for track in &document.metadata.tracks {
+            let camera_fixed =
+                camera.is_some_and(|camera| !document.is_inside(track.id, camera.layer_id));
+            let mut entry = ExportTrack::new(track, camera_fixed);
+            if track.cels.is_empty() {
+                tracks.push(entry);
+                continue;
+            }
+            let group = unique(portable(&track.name), track.id, &mut folders);
+            fs::create_dir_all(root.join("footage").join(&group))?;
+            let mut filenames = HashSet::new();
+            for cel in &track.cels {
+                let label = if cel.name.len() == 1 && cel.name.as_bytes()[0].is_ascii_digit() {
+                    format!("0{}", cel.name)
+                } else {
+                    cel.name.clone()
+                };
+                let stem = if track.kind == "animation" {
+                    format!("{group}-{}", portable(&label))
+                } else {
+                    group.clone()
+                };
+                let filename = format!("{}.png", unique(stem, cel.id, &mut filenames));
+                let file = format!("footage/{group}/{filename}");
+                let image = renderer.asset(cel.id)?;
+                write_png(&image, BufWriter::new(File::create(root.join(&file))?))?;
+                entry.cels.push(ExportCel {
+                    cel: cel.clone(),
+                    file,
+                    empty: image.is_empty(),
+                });
+                count += 1;
+            }
+            tracks.push(entry);
+        }
+        let manifest = Manifest {
+            version: 1,
+            size: renderer.size(),
+            viewport: renderer.viewport(),
+            timing: (&document.metadata).into(),
+            tracks,
+            camera,
+            warnings: renderer.warnings(),
+        };
+        let file = BufWriter::new(File::create(root.join("manifest.json"))?);
+        serde_json::to_writer_pretty(file, &manifest)?;
+        let json = serde_json::to_string(&manifest)?;
+        let mut javascript = String::with_capacity(json.len());
+        for character in json.chars() {
+            if character.is_ascii() {
+                javascript.push(character);
+            } else {
+                for unit in character.encode_utf16(&mut [0; 2]) {
+                    write!(&mut javascript, "\\u{unit:04x}")?;
+                }
+            }
+        }
+        ensure!(
+            TEMPLATE.contains("/*__CLIP_BRIDGE_DATA__*/ null"),
+            "Import template is invalid."
+        );
+        fs::write(
+            root.join(IMPORT_SCRIPT),
+            TEMPLATE.replacen("/*__CLIP_BRIDGE_DATA__*/ null", &javascript, 1),
+        )?;
+        Ok(())
+    })?;
+    Ok(ExportResult {
+        script: std::path::absolute(destination.join(IMPORT_SCRIPT))?,
+        count,
+        warnings: renderer.warnings().clone(),
+    })
+}
+
+pub fn export_layers(document: Arc<Document>, destination: &Path, crop: bool) -> Result<usize> {
+    let mut renderer = Renderer::new(document.clone(), crop)?;
+    let mut entries = Vec::new();
+    stage(destination, |root| {
+        fs::create_dir(root.join("layers"))?;
+        for (&id, children) in &document.children {
+            let layer = &document.layers[&id];
+            // Folder cels are covered by the animation export. The Story Information
+            // overlay is editor-generated and has no corresponding isolated layer export.
+            if id == document.root
+                || !children.is_empty()
+                || layer.folder
+                || layer.animation
+                || layer.kind == 800
+            {
+                continue;
+            }
+            let path = format!("layers/{}-{}.png", layer.id, portable(&layer.name));
+            let image = renderer.layer(id)?;
+            write_png(&image, BufWriter::new(File::create(root.join(&path))?))?;
+            entries.push(IndividualLayer {
+                id,
+                name: layer.name.clone(),
+                hierarchy: document.layer_path(id),
+                visible: document.layer_visible(id),
+                opacity: layer.opacity,
+                file: path,
+            });
+        }
+        let manifest = serde_json::json!({
+            "canvas": document.metadata.canvas, "size": renderer.size(),
+            "layers": entries, "warnings": renderer.warnings(),
+        });
+        serde_json::to_writer_pretty(
+            BufWriter::new(File::create(root.join("layers.json"))?),
+            &manifest,
+        )
+        .map_err(|error| anyhow!(error))?;
+        Ok(())
+    })?;
+    Ok(entries.len())
+}

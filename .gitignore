@@ -1,0 +1,11 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+/.astrnode/notion.json
+/clip_files/
+.venv/
+__pycache__/
+node_modules/
+out/
+/target/

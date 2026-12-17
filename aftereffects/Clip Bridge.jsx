@@ -1,0 +1,373 @@
+(function () {
+    var section = "Clip Bridge";
+    var settingsKey = "appExecutable";
+    var windows = /windows/i.test($.os);
+    var state = $.global.clipBridgeAfterEffects || {};
+    $.global.clipBridgeAfterEffects = state;
+
+    function readFile(file) {
+        if (file.length > 262144) { throw new Error("Clip Bridge returned an oversized response."); }
+        file.encoding = "UTF-8";
+        if (!file.open("r")) {
+            throw new Error("After Effects could not read the Clip Bridge response. Check that your account " +
+                "can read and write the request folder, then run Clip Bridge.jsx again.\n\n" +
+                file.parent.fsName + "\n" + file.error);
+        }
+        try { return file.read(); } finally { file.close(); }
+    }
+
+    // Some ExtendScript engines omit JSON. The handoff only needs strings and an integer.
+    function parseResponse(text) {
+        var body = /^\s*\{([\s\S]*)\}\s*$/.exec(text);
+        var member = /^\s*"(version|status|script|message)"\s*:\s*/;
+        var numberValue = /^[0-9]+/;
+        var stringValue = /^"((?:[^"\\\x00-\x1f]|\\(?:["\\\/bfnrt]|u[0-9a-fA-F]{4}))*)"/;
+        if (!body) { throw new Error("Clip Bridge returned an invalid response."); }
+        var result = {};
+        var rest = body[1];
+        var escaped = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" };
+        while (rest.replace(/\s/g, "")) {
+            var field = member.exec(rest);
+            if (!field || result[field[1]] !== undefined) {
+                throw new Error("Clip Bridge returned an invalid response.");
+            }
+            // Match the key separately because ExtendScript can lose captures before an alternative.
+            var key = field[1];
+            rest = rest.substring(field[0].length);
+            var value = (key === "version" ? numberValue : stringValue).exec(rest);
+            if (!value) { throw new Error("Clip Bridge returned an invalid response."); }
+            result[key] = key === "version" ? Number(value[0]) :
+                value[1].replace(/\\(u[0-9a-fA-F]{4}|.)/g, function (_, code) {
+                    if (code.length === 5) { return String.fromCharCode(parseInt(code.substring(1), 16)); }
+                    return escaped[code] === undefined ? code : escaped[code];
+                });
+            rest = rest.substring(value[0].length).replace(/^\s+/, "");
+            if (!rest) { break; }
+            if (rest.charAt(0) !== "," || !rest.substring(1).replace(/\s/g, "")) {
+                throw new Error("Clip Bridge returned an invalid response.");
+            }
+            rest = rest.substring(1);
+        }
+        if (result.version !== 1 || typeof result.status !== "string") {
+            throw new Error("This response requires a compatible version of Clip Bridge.");
+        }
+        return result;
+    }
+
+    function jsonString(value) {
+        return '"' + value.replace(/["\\\u0000-\u001f\u007f-\uffff]/g, function (character) {
+            return "\\u" + ("0000" + character.charCodeAt(0).toString(16)).slice(-4);
+        }) + '"';
+    }
+
+    function projectPath(project) {
+        return project.file ? project.file.fsName : null;
+    }
+
+    function sameProject(job) {
+        try {
+            var current = app.project;
+            return current && current === job.project &&
+                current.rootFolder === job.root && projectPath(current) === job.projectPath;
+        } catch (error) {
+            return false;
+        }
+    }
+
+    function canRetryInProject(job) {
+        var current = app.project;
+        return sameProject(job) || (current && job.projectPath !== null &&
+            projectPath(current) === job.projectPath);
+    }
+
+    function endPolling(job) {
+        if (job.timer !== undefined) {
+            app.cancelTask(job.timer);
+            job.timer = undefined;
+        }
+    }
+
+    function cleanup(job) {
+        endPolling(job);
+        job.request.remove();
+        if (job.result.exists) { job.result.remove(); }
+        job.directory.remove();
+    }
+
+    function importResult(job) {
+        var previous = $.global.clipBridgeImporting;
+        $.global.clipBridgeImporting = true;
+        try {
+            $.evalFile(job.script);
+            state.job = null;
+            try { app.activate(); } catch (ignored) {}
+        } catch (error) {
+            alert("After Effects could not import the package.\n\n" + (error.message || error.toString()) +
+                "\n\nYou can run the exported script manually from File > Scripts > Run Script File:\n" +
+                job.script.fsName, section);
+        } finally {
+            $.global.clipBridgeImporting = previous;
+        }
+    }
+
+    function readyScript(reply) {
+        var path = reply.script;
+        if (typeof path !== "string") {
+            throw new Error("Clip Bridge returned an invalid package path.");
+        }
+        if (windows) {
+            var drive = path.charAt(0).toUpperCase();
+            var root = path.charAt(2);
+            var drivePath = drive >= "A" && drive <= "Z" && path.charAt(1) === ":" &&
+                (root === "\\" || root === "/");
+            if (!drivePath && path.substring(0, 2) !== "\\\\") {
+                throw new Error("Clip Bridge returned an invalid package path.");
+            }
+            if (path.substring(0, 8).toUpperCase() === "\\\\?\\UNC\\") {
+                path = "\\\\" + path.substring(8);
+            } else if (path.substring(0, 4) === "\\\\?\\") {
+                path = path.substring(4);
+            }
+        } else if (path.charAt(0) !== "/") {
+            throw new Error("Clip Bridge returned an invalid package path.");
+        }
+        var file = new File(path);
+        if (!file.exists || File.decode(file.name) !== "Import into After Effects.jsx" ||
+            !(new File(file.parent.fsName + "/manifest.json")).exists) {
+            throw new Error("The exported After Effects package is missing or incomplete.");
+        }
+        return file;
+    }
+
+    state.poll = function () {
+        var job = state.job;
+        if (!job || !job.result.exists) { return; }
+
+        try {
+            var reply = parseResponse(readFile(job.result));
+            cleanup(job);
+            if (reply.status === "cancelled") {
+                state.job = null;
+                return;
+            }
+            if (reply.status === "error") {
+                throw new Error(reply.message || "Clip Bridge could not export the drawings.");
+            }
+            if (reply.status !== "ready") { throw new Error("Clip Bridge returned an unknown status."); }
+            job.script = readyScript(reply);
+        } catch (error) {
+            cleanup(job);
+            state.job = null;
+            alert(error.message, section);
+            return;
+        }
+
+        if (sameProject(job)) {
+            importResult(job);
+            return;
+        }
+        if (confirm("The After Effects project changed while Clip Bridge was open. " +
+            "The package is ready. Return to " + job.name + " and run Clip Bridge again to retry, " +
+            "or run the exported script manually from File > Scripts > Run Script File.\n\n" +
+            "Show the export folder?", false, section)) {
+            job.script.parent.execute();
+        }
+    };
+
+    function resolveApp(path) {
+        if (!path) { return null; }
+        if (!windows && /\.app\/?$/i.test(path)) {
+            var bundle = new Folder(path);
+            var bundled = new File(bundle.fsName + "/Contents/MacOS/clip-bridge");
+            return bundled.exists ? { binary: bundled, bundle: bundle } : null;
+        }
+        var binary = new File(path);
+        var expected = windows ? "clip-bridge.exe" : "clip-bridge";
+        return binary.exists && binary.name.toLowerCase() === expected ? { binary: binary } : null;
+    }
+
+    function locateApp() {
+        var candidates = [];
+        if (app.settings.haveSetting(section, settingsKey)) {
+            candidates.push(app.settings.getSetting(section, settingsKey));
+        }
+        if (windows) {
+            var installs = [$.getenv("LOCALAPPDATA"), $.getenv("ProgramFiles")];
+            for (var i = 0; i < installs.length; i++) {
+                if (installs[i]) { candidates.push(installs[i] + "/Clip Bridge/clip-bridge.exe"); }
+            }
+        } else {
+            candidates.push("/Applications/Clip Bridge.app", "~/Applications/Clip Bridge.app");
+        }
+        var checkout = new File($.fileName).parent.parent.fsName;
+        var binary = windows ? "clip-bridge.exe" : "clip-bridge";
+        if (!windows) {
+            candidates.push(checkout + "/target/release/bundle/macos/Clip Bridge.app");
+        }
+        candidates.push(checkout + "/target/release/" + binary, checkout + "/target/debug/" + binary);
+        candidates.push(checkout + "/src-tauri/target/release/" + binary,
+            checkout + "/src-tauri/target/debug/" + binary);
+        for (var j = 0; j < candidates.length; j++) {
+            var installed = resolveApp(candidates[j]);
+            if (installed) { return installed; }
+        }
+
+        var picked = File.openDialog(windows ? "Locate clip-bridge.exe" : "Locate Clip Bridge.app");
+        if (!picked) { return null; }
+        var selection = resolveApp(picked.fsName);
+        if (!selection) { throw new Error("Select the built Clip Bridge application."); }
+        return selection;
+    }
+
+    function shellQuote(text) {
+        return "'" + text.replace(/'/g, "'\"'\"'") + "'";
+    }
+
+    function powershellQuote(text) {
+        return "'" + text.replace(/'/g, "''") + "'";
+    }
+
+    function utf16Base64(text) {
+        var bytes = [];
+        for (var i = 0; i < text.length; i++) {
+            var code = text.charCodeAt(i);
+            bytes.push(code & 255, code >> 8);
+        }
+        var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        var encoded = "";
+        for (var j = 0; j < bytes.length; j += 3) {
+            var word = (bytes[j] << 16) | (bytes[j + 1] << 8) | bytes[j + 2];
+            encoded += alphabet.charAt((word >>> 18) & 63) + alphabet.charAt((word >>> 12) & 63) +
+                (j + 1 < bytes.length ? alphabet.charAt((word >>> 6) & 63) : "=") +
+                (j + 2 < bytes.length ? alphabet.charAt(word & 63) : "=");
+        }
+        return encoded;
+    }
+
+    function launch(installation, request) {
+        var path = request.fsName;
+        var command;
+        if (windows) {
+            var args = powershellQuote('--ae-request "' + path + '"');
+            var ps = "try { Start-Process -FilePath " + powershellQuote(installation.binary.fsName) +
+                " -ArgumentList " + args + " -ErrorAction Stop; [Console]::WriteLine('clip-bridge-started') } " +
+                "catch { [Console]::WriteLine($_.Exception.Message) }";
+            var powershell = new File(
+                $.getenv("SystemRoot") + "/System32/WindowsPowerShell/v1.0/powershell.exe"
+            );
+            if (!powershell.exists) { throw new Error("Windows PowerShell could not be located."); }
+            command = '"' + powershell.fsName +
+                '" -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ' + utf16Base64(ps);
+        } else if (installation.bundle) {
+            var open = "/usr/bin/open -n -a " + shellQuote(installation.bundle.fsName) +
+                " --args --ae-request " + shellQuote(path) + " 2>&1 && printf 'clip-bridge-started\\n'";
+            command = "/bin/sh -c " + shellQuote(open);
+        } else {
+            var run = shellQuote(installation.binary.fsName) + " --ae-request " + shellQuote(path) +
+                " </dev/null >/dev/null 2>&1 & printf 'clip-bridge-started\\n'";
+            command = "/bin/sh -c " + shellQuote(run);
+        }
+        var output = String(system.callSystem(command) || "");
+        if (!/(^|\r?\n)clip-bridge-started(?:\r?\n|$)/.test(output)) {
+            throw new Error("Could not open Clip Bridge." + (output ? "\n\n" + output : ""));
+        }
+    }
+
+    function writeRequest(project) {
+        var parent = Folder.temp;
+        if (!windows) {
+            // macOS restricts the TemporaryItems folder returned by After Effects' Folder.temp.
+            var userData = Folder.userData || new Folder("~/Library/Application Support");
+            parent = new Folder(userData.fsName + "/Clip Bridge");
+            if (!parent.exists && !parent.create() && !parent.exists) {
+                throw new Error("After Effects could not create the Clip Bridge handoff folder. " +
+                    "Check that your account can write to Application Support, then run Clip Bridge.jsx again.\n\n" +
+                    parent.fsName + "\n" + parent.error);
+            }
+        }
+        var directory;
+        for (var i = 0; i < 10; i++) {
+            var suffix = new Date().getTime() + "-" + Math.floor(Math.random() * 1000000000);
+            directory = new Folder(parent.fsName + "/clip-bridge-ae-" + suffix);
+            if (!directory.exists && directory.create()) { break; }
+        }
+        if (i === 10) {
+            throw new Error("After Effects could not create a Clip Bridge request. Check that your account " +
+                "can write to the following folder, then run Clip Bridge.jsx again.\n\n" +
+                parent.fsName + "\n" + directory.error);
+        }
+        var path = projectPath(project);
+        var job = {
+            directory: directory,
+            request: new File(directory.fsName + "/request.json"),
+            result: new File(directory.fsName + "/result.json"),
+            project: project,
+            root: project.rootFolder,
+            projectPath: path,
+            name: path === null ? "Untitled Project" : File.decode(project.file.name)
+        };
+        try {
+            var payload = '{"version":1,"result":' + jsonString(job.result.fsName) +
+                ',"project":{"name":' + jsonString(job.name) + ',"path":' +
+                (path === null ? "null" : jsonString(path)) + "}}";
+            job.request.encoding = "UTF-8";
+            var writeHelp = "After Effects could not write the Clip Bridge request. Check that your account " +
+                "can write to the following folder, then run Clip Bridge.jsx again.\n\n" + parent.fsName + "\n";
+            if (!job.request.open("w")) { throw new Error(writeHelp + job.request.error); }
+            try {
+                if (!job.request.write(payload)) { throw new Error(writeHelp + job.request.error); }
+            } finally {
+                job.request.close();
+            }
+        } catch (error) {
+            cleanup(job);
+            throw error;
+        }
+        return job;
+    }
+
+    try {
+        var existing = state.job;
+        if (existing) {
+            if (existing.script && canRetryInProject(existing)) {
+                if (confirm("Import the waiting Clip Bridge package into " + existing.name + "?",
+                    false, section)) {
+                    importResult(existing);
+                }
+                return;
+            }
+            var notice = existing.script ?
+                "A package is waiting for " + existing.name + ".\n\n" + existing.script.fsName :
+                "A Clip Bridge import request is already open.";
+            if (!confirm(notice + "\n\nStart a new request?", true, section)) { return; }
+            endPolling(existing);
+            state.job = null;
+        }
+
+        var allowed = app.preferences.getPrefAsLong(
+            "Main Pref Section", "Pref_SCRIPTING_FILE_NETWORK_SECURITY"
+        );
+        if (allowed !== 1) {
+            throw new Error("Enable Allow Scripts to Write Files and Access Network under " +
+                "Scripting & Expressions in After Effects settings, then run Clip Bridge again.");
+        }
+        if (!app.project) { throw new Error("Open or create an After Effects project first."); }
+
+        var installation = locateApp();
+        if (!installation) { return; }
+        var job = writeRequest(app.project);
+        state.job = job;
+        try {
+            job.timer = app.scheduleTask("$.global.clipBridgeAfterEffects.poll()", 400, true);
+            launch(installation, job.request);
+        } catch (launchError) {
+            cleanup(job);
+            state.job = null;
+            throw launchError;
+        }
+        var location = installation.bundle || installation.binary;
+        try { app.settings.saveSetting(section, settingsKey, location.fsName); } catch (ignored) {}
+    } catch (error) {
+        alert(error.message || error.toString(), section);
+    }
+})();

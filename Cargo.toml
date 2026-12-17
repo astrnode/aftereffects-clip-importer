@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = ["rust/clip-core", "src-tauri"]
+default-members = ["rust/clip-core", "src-tauri"]
+
+[profile.dev.package.clip-core]
+opt-level = 2

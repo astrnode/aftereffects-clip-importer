@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "setup": {
+    "commands": [
+      { "command": "node", "args": [".astrnode/setup-development.mjs"] }
+    ]
+  }
+}
