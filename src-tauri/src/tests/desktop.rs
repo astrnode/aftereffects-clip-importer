@@ -1,0 +1,199 @@
+use super::*;
+use serde_json::{Value, json};
+use tauri::{Manager, test};
+
+const FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../tests/fixtures/synthetic-timeline.clip"
+);
+
+fn write_request(path: &Path, version: u32, result: &Path, project: Option<&Path>) -> Result<()> {
+    serde_json::to_writer(
+        fs::File::create(path)?,
+        &json!({"version": version, "result": result, "project": {"name": "Synthetic", "path": project}}),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn desktop_commands_open_switch_preview_and_query_the_document() -> Result<()> {
+    let app = test::mock_builder()
+        .manage(Desktop::default())
+        .build(test::mock_context(test::noop_assets()))?;
+    let desktop = || app.state::<Desktop>();
+    let initial = launch_info(desktop()).map_err(anyhow::Error::msg)?;
+    assert!(initial.document.is_none());
+    assert!(initial.project.is_none());
+
+    tauri::async_runtime::block_on(async {
+        assert!(
+            render_preview(0, None, PreviewView::Canvas, desktop())
+                .await
+                .is_err()
+        );
+        assert!(select_timeline(2, desktop()).await.is_err());
+        assert!(camera_outline(0, desktop()).await.is_err());
+        assert!(
+            open_clip(PathBuf::from("drawing.png"), desktop())
+                .await
+                .is_err()
+        );
+        let document = open_clip(PathBuf::from(FIXTURE), desktop()).await?;
+        assert_eq!(document.timeline_id, 1);
+        render_preview(2, None, PreviewView::Canvas, desktop()).await?;
+        render_preview(2, Some(4), PreviewView::Canvas, desktop()).await?;
+        render_preview(2, Some(4), PreviewView::Crop, desktop()).await?;
+        assert!(
+            render_preview(2, None, PreviewView::Camera, desktop())
+                .await
+                .is_err()
+        );
+        assert_eq!(camera_outline(2, desktop()).await?, None);
+        assert_eq!(select_timeline(2, desktop()).await?.timeline_id, 2);
+        assert!(select_timeline(47, desktop()).await.is_err());
+        assert_eq!(launch_info(desktop())?.document.unwrap().timeline_id, 2);
+        Ok::<(), String>(())
+    })
+    .map_err(anyhow::Error::msg)
+}
+
+#[test]
+fn desktop_launch_validates_requests_and_handles_file_arguments() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let result = folder.path().join("result.json");
+    let request = folder.path().join("request.json");
+    let project = folder.path().join("example.aep");
+
+    assert!(Handoff::open(&request).is_err());
+    fs::write(&request, b"{")?;
+    assert!(Handoff::open(&request).is_err());
+    write_request(&request, 2, &result, None)?;
+    assert!(Handoff::open(&request).is_err());
+    write_request(&request, 1, &result, Some(Path::new("relative.aep")))?;
+    assert!(Handoff::open(&request).is_err());
+    write_request(&request, 1, &result, Some(&project))?;
+    let (desktop, error) =
+        launch([OsString::from("--ae-request"), request.into_os_string()].into_iter())?;
+    assert!(error.is_none());
+    let app = test::mock_builder()
+        .manage(desktop.clone())
+        .build(test::mock_context(test::noop_assets()))?;
+    assert_eq!(
+        launch_info(app.state())
+            .map_err(anyhow::Error::msg)?
+            .project
+            .as_deref(),
+        Some("Synthetic")
+    );
+    cancel_handoff(&desktop.handoff);
+    let reply: Value = serde_json::from_reader(fs::File::open(&result)?)?;
+    assert_eq!(reply, json!({"version": 1, "status": "cancelled"}));
+    cancel_handoff(&desktop.handoff);
+    assert!(
+        launch_info(app.state())
+            .map_err(anyhow::Error::msg)?
+            .project
+            .is_none()
+    );
+
+    assert!(launch([OsString::from("--ae-request")].into_iter()).is_err());
+    assert!(
+        launch([folder.path().join("missing.clip").into_os_string()].into_iter())?
+            .1
+            .is_some()
+    );
+    assert!(
+        launch([OsString::from("--unknown")].into_iter())?
+            .1
+            .is_none()
+    );
+    assert!(
+        launch([OsString::from(FIXTURE)].into_iter())?
+            .0
+            .session
+            .lock()
+            .unwrap()
+            .is_some()
+    );
+    Ok(())
+}
+
+#[test]
+fn desktop_export_keeps_the_package_if_the_handoff_fails() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let request = folder.path().join("request.json");
+    let result = folder.path().join("result.json");
+    let destination = folder.path().join("output");
+    fs::create_dir(&destination)?;
+    write_request(&request, 1, &result, None)?;
+    let (desktop, _) =
+        launch([OsString::from("--ae-request"), request.into_os_string()].into_iter())?;
+    let document = Arc::new(Document::open(FIXTURE, None)?);
+
+    fs::write(&result, b"existing")?;
+    let receipt = export_to(&desktop, document.clone(), &destination, true)?;
+    assert!(receipt.result.script.is_file());
+    assert!(!receipt.sent_to_after_effects);
+    assert!(receipt.handoff_error.is_some());
+    assert_eq!(fs::read(&result)?, b"existing");
+
+    fs::remove_file(&result)?;
+    let receipt = export_to(&desktop, document.clone(), &destination, true)?;
+    assert!(receipt.sent_to_after_effects);
+    assert!(receipt.handoff_error.is_none());
+    assert_ne!(fs::read(&result)?, b"existing");
+    let receipt = export_to(&desktop, document.clone(), &destination, true)?;
+    assert!(!receipt.sent_to_after_effects);
+    assert!(receipt.handoff_error.is_none());
+    assert!(export_to(&desktop, document, &destination.join("missing"), false).is_err());
+    Ok(())
+}
+
+#[test]
+fn handoff_commits_only_one_result() -> anyhow::Result<()> {
+    let folder = tempfile::tempdir()?;
+    let result = folder.path().join("result.json");
+    let request = folder.path().join("request.json");
+    serde_json::to_writer(
+        fs::File::create(&request)?,
+        &serde_json::json!({
+            "version": 1,
+            "result": result,
+            "project": { "name": "Untitled Project", "path": null },
+        }),
+    )?;
+    let mut handoff = Handoff::open(&request)?;
+    let script = folder
+        .path()
+        .join("アニメ - Clip Bridge/Import into After Effects.jsx");
+    handoff.reply("ready", Some(&script), None)?;
+    assert!(handoff.reply("cancelled", None, None).is_err());
+    let actual: serde_json::Value = serde_json::from_reader(std::fs::File::open(result)?)?;
+    assert_eq!(
+        actual,
+        serde_json::json!({"version": 1, "status": "ready", "script": script})
+    );
+    assert_eq!(folder.path().read_dir()?.count(), 2);
+    Ok(())
+}
+
+#[test]
+fn permission_guidance_keeps_the_underlying_error() {
+    #[cfg(unix)]
+    let denied = io::Error::from_raw_os_error(1);
+    #[cfg(not(unix))]
+    let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+    let error = Err::<(), _>(denied)
+        .context("Could not open the request")
+        .unwrap_err();
+    let shown = message(explain_permission(error, "Run the updated launcher."));
+    assert!(shown.starts_with("Run the updated launcher."));
+    assert!(shown.contains("Could not open the request"));
+
+    let missing = io::Error::from(io::ErrorKind::NotFound);
+    let shown = message(explain_permission(
+        missing.into(),
+        "Run the updated launcher.",
+    ));
+    assert!(!shown.contains("Run the updated launcher."));
+}

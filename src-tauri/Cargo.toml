@@ -19,3 +19,6 @@ serde_json = "1"
 tauri = { version = "2.12.7", features = [] }
 tauri-plugin-dialog = "2"
 tempfile = "3"
+
+[dev-dependencies]
+tauri = { version = "2.12.7", features = ["test"] }

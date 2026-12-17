@@ -3,6 +3,24 @@ coverage:
     project:
       default:
         informational: true
+      rust:
+        flags: [rust]
+        target: 98%
+        threshold: 0%
+        if_not_found: failure
+        only_pulls: true
+      web:
+        flags: [web]
+        target: 98%
+        threshold: 0%
+        if_not_found: failure
+        only_pulls: true
+      python:
+        flags: [python]
+        target: 98%
+        threshold: 0%
+        if_not_found: failure
+        only_pulls: true
     patch:
       default:
         informational: true

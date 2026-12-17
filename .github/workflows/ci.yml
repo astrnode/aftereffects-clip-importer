@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 jobs:
-  validate:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -64,9 +64,56 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  validate:
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a successful test run
+        if: needs.test.result != 'success'
+        run: exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: github.event_name == 'pull_request'
+        with:
+          name: coverage-reports
+          path: coverage
+          digest-mismatch: error
+      - name: Require at least 98% line coverage per report
+        if: github.event_name == 'pull_request'
+        shell: python
+        run: |
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          def lcov_counts(path):
+              hit = total = 0
+              for line in path.read_text(encoding="utf-8").splitlines():
+                  if line.startswith("LH:"):
+                      hit += int(line[3:])
+                  elif line.startswith("LF:"):
+                      total += int(line[3:])
+              return hit, total
+
+          root = Path("coverage")
+          python = ElementTree.parse(root / "python.xml").getroot()
+          reports = {
+              "Rust": lcov_counts(root / "rust.lcov"),
+              "JavaScript viewer": lcov_counts(root / "web/lcov.info"),
+              "Python": (int(python.attrib["lines-covered"]), int(python.attrib["lines-valid"])),
+          }
+          failed = False
+          for name, (hit, total) in reports.items():
+              if 0 < total and 0 <= hit <= total:
+                  print(f"{name} line coverage is {100 * hit / total:.2f}% ({hit}/{total}).")
+                  if hit * 100 >= total * 98:
+                      continue
+              print(f"::error::{name} must have a valid report with at least 98% line coverage.")
+              failed = True
+          raise SystemExit(int(failed))
+
   coverage:
     name: Codecov (${{ matrix.flag }})
-    needs: validate
+    needs: test
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
