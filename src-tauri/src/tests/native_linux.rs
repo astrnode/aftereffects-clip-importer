@@ -5,7 +5,11 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tauri::{DragDropEvent, Listener, PhysicalPosition, RunEvent};
+use tauri::{
+    DragDropEvent, Listener, PhysicalPosition, RunEvent,
+    ipc::{CallbackFn, InvokeBody, InvokeResponse, InvokeResponseBody},
+    webview::InvokeRequest,
+};
 
 fn xdotool(args: &[&str]) -> Result<String> {
     let output = Command::new("xdotool").args(args).output()?;
@@ -154,62 +158,89 @@ fn native_viewer_selects_files_and_folders_and_replies_to_after_effects() -> Res
     Ok(())
 }
 
+fn invoke(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    command: &str,
+    arguments: Value,
+) -> Result<InvokeResponseBody> {
+    let (send, receive) = mpsc::sync_channel(1);
+    window.as_ref().clone().on_message(
+        InvokeRequest {
+            cmd: command.to_owned(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: "tauri://localhost".parse()?,
+            body: InvokeBody::Json(arguments),
+            headers: Default::default(),
+            invoke_key: app.invoke_key().to_owned(),
+        },
+        Box::new(move |_, _, response, _, _| {
+            let _ = send.send(response);
+        }),
+    );
+    match receive.recv_timeout(Duration::from_secs(15))? {
+        InvokeResponse::Ok(body) => Ok(body),
+        InvokeResponse::Err(error) => anyhow::bail!("{command}: {}", error.0),
+    }
+}
+
 fn exercise_desktop(app: &AppHandle, destination: &Path) -> Result<()> {
     let window = app
         .get_webview_window("main")
         .context("Missing desktop window.")?;
-    xdotool(&["key", "Return"])?;
     verify_drag_events(app, &window)?;
-    let app = app.clone();
-    tauri::async_runtime::block_on(async {
-        use tauri::async_runtime::spawn_blocking;
-        let state = || app.state::<Desktop>();
-        assert!(
-            export_animation(false, state(), app.clone(), window.clone())
-                .await
-                .is_err()
-        );
+    let invoke = |command, arguments| invoke(app, &window, command, arguments);
+    let no_args = json!({});
+    let crop = json!({"crop": true});
+    let initial: Value = invoke("launch_info", no_args.clone())?.deserialize()?;
+    assert_eq!(initial["project"], "Synthetic");
+    assert!(initial["document"].is_null());
+    assert!(invoke("export_animation", crop.clone()).is_err());
 
-        let cancel = spawn_blocking(|| close_dialog("^Open File$", "Escape"));
-        let selection = choose_clip(app.clone(), window.clone())
-            .await
-            .map_err(anyhow::Error::msg)?;
-        cancel.await??;
-        ensure!(selection.is_none(), "Opening a file was not cancelled.");
+    let cancel = thread::spawn(|| close_dialog("^Open File$", "Escape"));
+    let selection: Option<PathBuf> = invoke("choose_clip", no_args.clone())?.deserialize()?;
+    cancel.join().expect("dialog driver")?;
+    ensure!(selection.is_none(), "Opening a file was not cancelled.");
 
-        let fixture_path = fs::canonicalize(FIXTURE)?;
-        let selected_path = fixture_path.clone();
-        let choose = spawn_blocking(move || select_path("^Open File$", &selected_path));
-        let selection = choose_clip(app.clone(), window.clone())
-            .await
-            .map_err(anyhow::Error::msg)?;
-        choose.await??;
-        ensure!(
-            selection.as_deref() == Some(fixture_path.as_path()),
-            "The chosen fixture path changed."
-        );
-        open_clip(selection.unwrap(), state())
-            .await
-            .map_err(anyhow::Error::msg)?;
+    let fixture = fs::canonicalize(FIXTURE)?;
+    let source = fixture.clone();
+    let choose = thread::spawn(move || select_path("^Open File$", &source));
+    let selection: Option<PathBuf> = invoke("choose_clip", no_args)?.deserialize()?;
+    choose.join().expect("dialog driver")?;
+    ensure!(
+        selection.as_deref() == Some(fixture.as_path()),
+        "The chosen fixture path changed."
+    );
+    let info: Value = invoke("open_clip", json!({"path": fixture}))?.deserialize()?;
+    assert_eq!(info["timelineId"], 1);
+    let another: Value = invoke("select_timeline", json!({"id": 2}))?.deserialize()?;
+    assert_eq!(another["timelineId"], 2);
+    invoke("select_timeline", json!({"id": 1}))?;
+    let preview = invoke("render_preview", json!({"frame": 2, "view": "canvas"}))?;
+    assert!(
+        matches!(preview, InvokeResponseBody::Raw(bytes) if bytes.starts_with(b"\x89PNG\r\n\x1a\n"))
+    );
+    let outline: Value = invoke("camera_outline", json!({"frame": 2}))?.deserialize()?;
+    assert!(outline.is_null());
 
-        let save_title = "^Choose where to keep the After Effects footage$";
-        let cancel = spawn_blocking(move || close_dialog(save_title, "Escape"));
-        let cancelled = export_animation(true, state(), app.clone(), window.clone())
-            .await
-            .map_err(anyhow::Error::msg)?;
-        cancel.await??;
-        ensure!(cancelled.is_none(), "Export was not cancelled.");
+    const SAVE: &str = "^Choose where to keep the After Effects footage$";
+    let cancel = thread::spawn(|| close_dialog(SAVE, "Escape"));
+    let cancelled: Value = invoke("export_animation", crop.clone())?.deserialize()?;
+    cancel.join().expect("dialog driver")?;
+    ensure!(cancelled.is_null(), "Export was not cancelled.");
 
-        let folder = destination.to_owned();
-        let choose = spawn_blocking(move || select_path(save_title, &folder));
-        let export = export_animation(true, state(), app.clone(), window)
-            .await
-            .map_err(anyhow::Error::msg)?;
-        choose.await??;
-        let receipt = export.context("No package was exported.")?;
-        assert!(receipt.result.script.starts_with(destination));
-        assert!(receipt.result.script.is_file());
-        assert!(receipt.sent_to_after_effects);
-        Ok(())
-    })
+    let folder = destination.to_owned();
+    let choose = thread::spawn(move || select_path(SAVE, &folder));
+    let receipt: Value = invoke("export_animation", crop)?.deserialize()?;
+    choose.join().expect("dialog driver")?;
+    let script = PathBuf::from(
+        receipt["script"]
+            .as_str()
+            .context("No package was exported.")?,
+    );
+    assert!(script.starts_with(destination));
+    assert!(script.is_file());
+    assert_eq!(receipt["sentToAfterEffects"], true);
+    Ok(())
 }

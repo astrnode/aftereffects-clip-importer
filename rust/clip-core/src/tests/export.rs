@@ -53,3 +53,30 @@ fn package_keeps_empty_tracks_and_writes_portable_unicode_javascript() -> Result
     assert_eq!(manifest["tracks"][3]["cels"], serde_json::json!([]));
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn export_reservation_is_released_if_staged_files_cannot_be_committed() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let folder = tempfile::tempdir()?;
+    let destination = folder.path().join("failed-export");
+    let mut restricted = None;
+    let result = stage(&destination, |staging| {
+        fs::write(staging.join("previews.png"), b"example")?;
+        fs::set_permissions(staging, fs::Permissions::from_mode(0o300))?;
+        if fs::read_dir(staging).is_ok() {
+            // A privileged account can read directories despite these permissions.
+            fs::set_permissions(staging, fs::Permissions::from_mode(0o700))?;
+            anyhow::bail!("The filesystem does not enforce these permissions.");
+        }
+        restricted = Some(staging.to_owned());
+        Ok(())
+    });
+    assert!(result.is_err());
+    if let Some(path) = restricted.filter(|path| path.is_dir()) {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    }
+    assert!(!destination.exists());
+    Ok(())
+}

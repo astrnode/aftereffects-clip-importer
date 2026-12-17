@@ -80,3 +80,14 @@ fn reports_parent_folder_effects_and_combines_adjacent_exposures() -> Result<()>
     );
     Ok(())
 }
+
+#[test]
+fn detached_layer_path_contains_the_layer_name() -> Result<()> {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/synthetic-timeline.clip");
+    let mut document = Document::open(path, None)?;
+    assert_eq!(document.layer_path(3), ["A", "01"]);
+    document.parents.remove(&3);
+    assert_eq!(document.layer_path(3), ["01"]);
+    Ok(())
+}

@@ -32,14 +32,18 @@ jobs:
         timeout-minutes: 15
         env:
           CLIP_IMPORTER_NATIVE_TESTS: "1"
+          CARGO_INCREMENTAL: "0"
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_PROFILE_TEST_DEBUG: "0"
           GSETTINGS_BACKEND: memory
           GTK_USE_PORTAL: "0"
           LANG: C.UTF-8
+          RUST_COVERAGE_TOOLCHAIN: "1.99.0"
           WEBKIT_DISABLE_COMPOSITING_MODE: "1"
         run: |
-          rustup component add llvm-tools-preview
+          rustup toolchain install "$RUST_COVERAGE_TOOLCHAIN" --profile minimal --component llvm-tools-preview
           mkdir -p coverage
-          xvfb-run -a cargo llvm-cov --locked --workspace --lcov --output-path coverage/rust.lcov
+          xvfb-run -a cargo +"$RUST_COVERAGE_TOOLCHAIN" llvm-cov --locked --workspace --lcov --output-path coverage/rust.lcov
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"

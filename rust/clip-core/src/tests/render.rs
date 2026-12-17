@@ -88,3 +88,25 @@ fn bounds_the_cache_and_explains_unavailable_layer_data() -> Result<()> {
     assert!(renderer.bitmap(47, [0; 2]).is_err());
     Ok(())
 }
+
+#[test]
+fn a_group_without_visible_pixels_stays_transparent() -> Result<()> {
+    let mut document = document()?;
+    for id in [3, 4] {
+        document.layers.get_mut(&id).unwrap().visible = false;
+    }
+    let mut renderer = Renderer::new(Arc::new(document), false)?;
+    assert!(renderer.layer(2)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn invalid_offscreen_attributes_report_the_affected_drawing() -> Result<()> {
+    let mut document = document()?;
+    document.offscreens.get_mut(&1).unwrap().attribute = vec![1, 2, 3];
+    let mut renderer = Renderer::new(Arc::new(document), false)?;
+    assert!(
+        matches!(renderer.layer(3), Err(error) if format!("{error:#}").contains("Decode layer 01"))
+    );
+    Ok(())
+}

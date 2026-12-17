@@ -410,3 +410,33 @@ fn unsupported_camera_interpolation_preserves_the_other_tracks() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn an_empty_cel_selection_curve_creates_no_exposures() -> Result<()> {
+    let root = TempDir::new()?;
+    let path = fixture_with_database(root.path(), |db| {
+        let mut mixer: Vec<u8> = db.query_row(
+            "SELECT TrackActionMixer FROM Track WHERE MainId = 1",
+            [],
+            |row| row.get(0),
+        )?;
+        for (field, new_name) in [(b"Frame".as_slice(), b"Other".as_slice()), (b"Tag", b"New")] {
+            let offset = mixer
+                .windows(field.len())
+                .position(|name| name == field)
+                .unwrap();
+            mixer[offset..offset + field.len()].copy_from_slice(new_name);
+        }
+        let checksum = crc32fast::hash(&mixer[16..]);
+        mixer[12..16].copy_from_slice(&checksum.to_le_bytes());
+        db.execute(
+            "UPDATE Track SET TrackActionMixer = ?1 WHERE MainId = 1",
+            [&mixer],
+        )?;
+        Ok(())
+    })?;
+    let document = Document::open(path, None)?;
+    assert_eq!(document.metadata.tracks[0].cels.len(), 2);
+    assert!(document.metadata.tracks[0].exposures.is_empty());
+    Ok(())
+}
