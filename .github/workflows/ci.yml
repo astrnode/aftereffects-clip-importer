@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 jobs:
-  validate:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -23,15 +23,27 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             build-essential pkg-config libdbus-1-dev libwebkit2gtk-4.1-dev \
-            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
+            dbus-daemon xauth xdotool xvfb
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: cargo-llvm-cov@0.9.4
       - name: Run Rust workspace tests with coverage
+        timeout-minutes: 15
+        env:
+          CLIP_IMPORTER_NATIVE_TESTS: "1"
+          CARGO_INCREMENTAL: "0"
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_PROFILE_TEST_DEBUG: "0"
+          GSETTINGS_BACKEND: memory
+          GTK_USE_PORTAL: "0"
+          LANG: C.UTF-8
+          RUST_COVERAGE_TOOLCHAIN: "1.99.0"
+          WEBKIT_DISABLE_COMPOSITING_MODE: "1"
         run: |
-          rustup component add llvm-tools-preview
+          rustup toolchain install "$RUST_COVERAGE_TOOLCHAIN" --profile minimal --component llvm-tools-preview
           mkdir -p coverage
-          cargo llvm-cov --locked --workspace --lcov --output-path coverage/rust.lcov
+          xvfb-run -a dbus-run-session -- cargo +"$RUST_COVERAGE_TOOLCHAIN" llvm-cov --locked --workspace --lcov --output-path coverage/rust.lcov
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
@@ -64,9 +76,57 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  validate:
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a successful test run
+        if: needs.test.result != 'success'
+        run: exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: github.event_name == 'pull_request'
+        with:
+          name: coverage-reports
+          path: coverage
+          digest-mismatch: error
+      - name: Require at least 98% line coverage per report
+        if: github.event_name == 'pull_request'
+        shell: python
+        run: |
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          def lcov_counts(path):
+              hit = total = 0
+              for line in path.read_text(encoding="utf-8").splitlines():
+                  # Codecov counts source-line records. LLVM's summaries can also count expansion lines.
+                  if line.startswith("DA:"):
+                      _, executions, *_ = line[3:].split(",")
+                      hit += int(executions) > 0
+                      total += 1
+              return hit, total
+
+          root = Path("coverage")
+          python = ElementTree.parse(root / "python.xml").getroot()
+          reports = {
+              "Rust": lcov_counts(root / "rust.lcov"),
+              "JavaScript viewer": lcov_counts(root / "web/lcov.info"),
+              "Python": (int(python.attrib["lines-covered"]), int(python.attrib["lines-valid"])),
+          }
+          failed = False
+          for name, (hit, total) in reports.items():
+              if 0 < total and 0 <= hit <= total:
+                  print(f"{name} line coverage is {100 * hit / total:.2f}% ({hit}/{total}).")
+                  if hit * 100 >= total * 98:
+                      continue
+              print(f"::error::{name} must have a valid report with at least 98% line coverage.")
+              failed = True
+          raise SystemExit(int(failed))
+
   coverage:
     name: Codecov (${{ matrix.flag }})
-    needs: validate
+    needs: test
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:

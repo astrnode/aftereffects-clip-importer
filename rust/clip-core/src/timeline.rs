@@ -592,3 +592,7 @@ pub(crate) fn read_camera_actions(
     actions.sort_by(|a, b| a.bounds[0].total_cmp(&b.bounds[0]));
     Ok(actions)
 }
+
+#[cfg(test)]
+#[path = "tests/timeline.rs"]
+mod tests;

@@ -144,3 +144,7 @@ pub(crate) fn draw(bytes: &[u8], box_from_origin: Rect, output: &mut Image) -> R
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "tests/vector.rs"]
+mod tests;

@@ -343,3 +343,7 @@ pub fn write_png(image: &Image, output: impl Write) -> Result<()> {
     encoder.write_header()?.write_image_data(&rgba)?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "tests/pixels.rs"]
+mod tests;

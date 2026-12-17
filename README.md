@@ -74,7 +74,7 @@ The Python viewer and reader remain available as development references. The des
 
 ## Tests and coverage
 
-CI uploads separate Codecov reports for the Rust workspace (`rust`), the browser viewer JavaScript (`web`), and the Python reader and reference tools (`python`). The percentages measure code exercised by the tests on the CI runner. The After Effects host checks run separately on macOS or Windows. [Codecov reports](https://app.codecov.io/gh/astrnode/aftereffects-clip-importer)
+CI uploads separate Codecov reports for the Rust workspace (`rust`), the browser viewer JavaScript (`web`), and the Python reader and reference tools (`python`). The percentages measure line coverage on the CI runner. Pull requests must reach at least 98% line coverage in each report, including pull requests from forks. The After Effects host checks run separately on macOS or Windows. [Codecov reports](https://app.codecov.io/gh/astrnode/aftereffects-clip-importer)
 
 With `cargo-llvm-cov`, the Rust LLVM tools component, and the desktop build dependencies installed, run the Rust tests with coverage.
 
@@ -82,6 +82,8 @@ With `cargo-llvm-cov`, the Rust LLVM tools component, and the desktop build depe
 mkdir -p coverage
 cargo llvm-cov --locked --workspace --lcov --output-path coverage/rust.lcov
 ```
+
+On Linux, CI also exercises the native open and export dialogs with `xvfb`, `xauth`, `xdotool`, and `dbus-daemon` installed. Prefix the Cargo command with `CLIP_IMPORTER_NATIVE_TESTS=1 GTK_USE_PORTAL=0 xvfb-run -a dbus-run-session --` to include those checks locally. The coverage workflow uses Rust 1.99.0.
 
 Use Node.js 24 for the viewer tests.
 

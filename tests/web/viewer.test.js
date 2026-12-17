@@ -4,6 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const html = readFileSync(new NodeURL("../../clipbridge/web/index.html", import.meta.url), "utf8");
 const byId = id => document.getElementById(id);
+const windowListeners = [];
+
+function dragEvent(type, files) {
+  const event = new Event(type, { cancelable: true });
+  Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], files } });
+  window.dispatchEvent(event);
+  return event;
+}
 
 function clip(overrides = {}) {
   return {
@@ -56,6 +64,11 @@ function change(id, value) {
 
 beforeEach(() => {
   vi.resetModules();
+  const addEventListener = window.addEventListener.bind(window);
+  vi.spyOn(window, "addEventListener").mockImplementation((type, listener, options) => {
+    windowListeners.push([type, listener, options]);
+    addEventListener(type, listener, options);
+  });
   document.body.innerHTML = new DOMParser().parseFromString(html, "text/html").body.innerHTML;
   let objectUrl = 0;
   vi.stubGlobal("URL", class extends URL {
@@ -65,7 +78,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  windowListeners.splice(0).forEach(args => window.removeEventListener(...args));
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  document.body.classList.remove("dragging");
   document.body.replaceChildren();
 });
 
@@ -80,7 +96,11 @@ describe("desktop viewer", () => {
     expect(document.querySelector(".exposure.active").textContent).toBe("01");
 
     byId("hidden-tracks").click();
-    expect(document.querySelector(".track-hidden .track-select").textContent).toBe("B");
+    const hiddenTrack = document.querySelector(".track-hidden .track-select");
+    expect(hiddenTrack.textContent).toBe("B");
+    hiddenTrack.click();
+    expect(byId("folder").value).toBe("20");
+    document.querySelector(".track-select").click();
     byId("drawings").querySelectorAll("button")[1].click();
     expect(byId("frame-label").textContent).toBe("Drawing 02");
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("render_preview", { frame: 2, cel: 102, view: "canvas" }));
@@ -164,4 +184,133 @@ it("uses the local viewer API for a browser upload and its frame preview", async
   } finally {
     window.location.hash = "";
   }
+});
+
+it("draws the camera outline on the loaded preview and hides it in the canvas view", async () => {
+  const context = { clearRect: vi.fn(), fill: vi.fn(), stroke: vi.fn() };
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context);
+  vi.stubGlobal("Path2D", class {
+    moveTo() {}
+    lineTo() {}
+    closePath() {}
+    rect() {}
+  });
+  const picture = byId("picture");
+  Object.defineProperties(picture, { naturalWidth: { value: 32 }, naturalHeight: { value: 24 } });
+  await startDesktop({ document: clip({ cameraSize: [24, 18] }) });
+  await vi.waitFor(() => expect(picture.src).toBe("blob:preview-1"));
+  picture.dispatchEvent(new Event("load"));
+  expect(context.clearRect).toHaveBeenCalledWith(0, 0, 32, 24);
+  expect(context.fill).toHaveBeenCalledWith(expect.any(Path2D), "evenodd");
+  expect(byId("camera-guide").hidden).toBe(false);
+  change("viewport", "0");
+  picture.dispatchEvent(new Event("load"));
+  expect(byId("camera-guide").hidden).toBe(true);
+});
+
+it("advances playback by elapsed frames, wraps the timeline, and pauses", async () => {
+  let advance;
+  let ticket = 0;
+  vi.stubGlobal("requestAnimationFrame", vi.fn(callback => {
+    advance = callback;
+    return ++ticket;
+  }));
+  const cancel = vi.fn();
+  vi.stubGlobal("cancelAnimationFrame", cancel);
+  const { invoke } = await startDesktop({ document: clip() });
+  const play = byId("play");
+  play.click();
+  expect(play.getAttribute("aria-label")).toBe("Pause animation");
+  advance(0);
+  advance(125);
+  expect(byId("frame-label").textContent).toBe("Frame 5 / 6");
+  advance(250);
+  expect(byId("frame-label").textContent).toBe("Frame 2 / 6");
+  play.click();
+  expect(cancel).toHaveBeenCalledWith(ticket);
+  expect(play.getAttribute("aria-label")).toBe("Play animation");
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("render_preview", { frame: 2, cel: null, view: "canvas" }));
+});
+
+it("reports desktop invocation errors and restores the controls after cancellation", async () => {
+  const handlers = {
+    choose_clip: () => { throw new Error("Cannot open the file picker"); },
+    select_timeline: () => { throw new Error("Timeline unavailable"); },
+    open_clip: () => { throw new Error("Cannot read drawing"); },
+    render_preview: () => { throw new Error("Preview failed"); },
+    export_animation: () => { throw new Error("Export failed"); },
+  };
+  const { events } = await startDesktop({ document: clip(), handlers });
+  await vi.waitFor(() => expect(byId("status").textContent).toBe("Preview failed"));
+  byId("open").click();
+  await vi.waitFor(() => expect(byId("status").textContent).toBe("Cannot open the file picker"));
+  await events.get("clip-drop")({ payload: "/fixtures/Sample.clip" });
+  expect(byId("status").textContent).toBe("Cannot read drawing");
+
+  change("timeline", "2");
+  await vi.waitFor(() => expect(byId("status").textContent).toBe("Timeline unavailable"));
+  expect(byId("timeline").value).toBe("1");
+
+  byId("export").click();
+  await vi.waitFor(() => expect(byId("status").textContent).toBe("Export failed"));
+  handlers.export_animation = () => null;
+  byId("export").click();
+  await vi.waitFor(() => expect(byId("status").hidden).toBe(true));
+  expect(byId("export").disabled).toBe(false);
+});
+
+it("reports an unavailable launch context", async () => {
+  await startDesktop({ handlers: { launch_info: () => { throw new Error("Desktop unavailable"); } } });
+  expect(byId("status").textContent).toBe("Desktop unavailable");
+  expect(byId("status").classList.contains("error")).toBe(true);
+});
+
+it("uses the browser file picker, handles drag feedback, and downloads the export", async () => {
+  vi.stubGlobal("__TAURI__", undefined);
+  vi.stubGlobal("setTimeout", vi.fn(callback => { callback(); }));
+  const file = new File(["fixture"], "Sample.clip");
+  const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const pick = vi.spyOn(byId("file"), "click").mockImplementation(() => {});
+  let opened = false;
+  const fetch = vi.fn(async path => {
+    switch (path) {
+      case "/api/document":
+        return { ok: true, json: async () => opened ? clip({ warnings: ["Export warning"] }) : null };
+      case "/api/open":
+        if (!opened) {
+          opened = true;
+          return { ok: false, json: async () => ({ error: "Upload failed" }) };
+        }
+        return { ok: true, json: async () => clip() };
+      case "/api/timeline?id=2":
+        return { ok: true, json: async () => clip({ timelineId: 2 }) };
+      case "/api/frame?frame=2&crop=0":
+      case "/api/export?crop=0":
+        return { ok: true, blob: async () => new Blob() };
+      default:
+        throw new Error("Unexpected viewer route: " + path);
+    }
+  });
+  vi.stubGlobal("fetch", fetch);
+  await import("../../clipbridge/web/viewer.js");
+  byId("browse").click();
+  expect(pick).toHaveBeenCalledOnce();
+  expect(dragEvent("dragover", [file]).defaultPrevented).toBe(true);
+  expect(document.body.classList.contains("dragging")).toBe(true);
+  dragEvent("dragleave", []);
+  expect(document.body.classList.contains("dragging")).toBe(false);
+  dragEvent("drop", [file]);
+  await vi.waitFor(() => expect(byId("status").textContent).toBe("Upload failed"));
+  dragEvent("drop", [file]);
+  await vi.waitFor(() => expect(byId("picture").src).toBe("blob:preview-1"));
+  change("timeline", "2");
+  await vi.waitFor(() => expect(byId("timeline").value).toBe("2"));
+  await vi.waitFor(() => expect(byId("export").disabled).toBe(false));
+  expect(fetch).toHaveBeenCalledWith("/api/timeline?id=2", {
+    method: "POST", headers: { "X-Clip-Bridge": "" },
+  });
+  byId("export").click();
+  await vi.waitFor(() => expect(byId("warnings").textContent).toContain("Export warning"));
+  expect(download.mock.instances[0].download).toBe("Sample - Clip Bridge.zip");
+  expect(byId("status").textContent).toContain("Export downloaded");
 });

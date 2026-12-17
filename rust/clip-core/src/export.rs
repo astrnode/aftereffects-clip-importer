@@ -350,3 +350,7 @@ pub fn export_layers(document: Arc<Document>, destination: &Path, crop: bool) ->
     })?;
     Ok(entries.len())
 }
+
+#[cfg(test)]
+#[path = "tests/export.rs"]
+mod tests;
