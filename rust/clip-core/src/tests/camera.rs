@@ -96,3 +96,16 @@ fn sample_camera_matches_native_placement() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn drops_the_sampling_border_if_it_would_exceed_the_artwork_limit() -> Result<()> {
+    let camera = Camera {
+        layer_id: 1,
+        size: [24, 20],
+        fixed_offset: [0.0; 2],
+        frames: Vec::new(),
+        artwork_bounds: [-1.0, 0.0, 29_999.0, 20.0],
+    };
+    assert_eq!(camera.artwork_viewport([24, 20])?.0, [-1, 0, 29_999, 20]);
+    Ok(())
+}

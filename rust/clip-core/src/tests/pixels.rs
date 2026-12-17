@@ -66,3 +66,10 @@ fn fills_only_the_viewport_intersection_with_the_initial_color() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn paper_outside_the_viewport_remains_transparent() {
+    let paper = Image::solid([255; 4], [24, 20], Rect([30, 30, 40, 40]));
+    assert_eq!((paper.width, paper.height), (10, 10));
+    assert!(paper.is_empty());
+}

@@ -197,3 +197,38 @@ fn permission_guidance_keeps_the_underlying_error() {
     ));
     assert!(!shown.contains("Run the updated launcher."));
 }
+
+#[cfg(target_os = "linux")]
+#[path = "native_linux.rs"]
+mod native_linux;
+
+#[test]
+fn desktop_commands_report_unavailable_viewer_state() -> Result<()> {
+    let desktop = Desktop::default();
+    let session = desktop.session.clone();
+    let _ = std::thread::spawn(move || {
+        let _locked = session.lock().unwrap();
+        panic!("simulate an interrupted render");
+    })
+    .join();
+    let app = test::mock_builder()
+        .manage(desktop)
+        .build(test::mock_context(test::noop_assets()))?;
+    tauri::async_runtime::block_on(async {
+        let state = || app.state::<Desktop>();
+        let errors = [
+            open_clip(PathBuf::from(FIXTURE), state()).await.err(),
+            select_timeline(2, state()).await.err(),
+            render_preview(0, None, PreviewView::Canvas, state())
+                .await
+                .err(),
+            camera_outline(0, state()).await.err(),
+        ];
+        assert!(
+            errors
+                .iter()
+                .all(|error| error.as_deref() == Some("Viewer state is unavailable."))
+        );
+    });
+    Ok(())
+}

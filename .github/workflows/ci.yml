@@ -23,15 +23,23 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             build-essential pkg-config libdbus-1-dev libwebkit2gtk-4.1-dev \
-            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
+            xauth xdotool xvfb
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: cargo-llvm-cov@0.9.4
       - name: Run Rust workspace tests with coverage
+        timeout-minutes: 15
+        env:
+          CLIP_IMPORTER_NATIVE_TESTS: "1"
+          GSETTINGS_BACKEND: memory
+          GTK_USE_PORTAL: "0"
+          LANG: C.UTF-8
+          WEBKIT_DISABLE_COMPOSITING_MODE: "1"
         run: |
           rustup component add llvm-tools-preview
           mkdir -p coverage
-          cargo llvm-cov --locked --workspace --lcov --output-path coverage/rust.lcov
+          xvfb-run -a cargo llvm-cov --locked --workspace --lcov --output-path coverage/rust.lcov
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
@@ -88,10 +96,11 @@ jobs:
           def lcov_counts(path):
               hit = total = 0
               for line in path.read_text(encoding="utf-8").splitlines():
-                  if line.startswith("LH:"):
-                      hit += int(line[3:])
-                  elif line.startswith("LF:"):
-                      total += int(line[3:])
+                  # Codecov counts source-line records. LLVM's summaries can also count expansion lines.
+                  if line.startswith("DA:"):
+                      _, executions, *_ = line[3:].split(",")
+                      hit += int(executions) > 0
+                      total += 1
               return hit, total
 
           root = Path("coverage")

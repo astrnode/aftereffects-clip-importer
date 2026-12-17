@@ -146,3 +146,34 @@ fn reports_missing_camera_properties_and_unsupported_interpolation() {
         Err(error) if error.to_string().contains("Unsupported CLIP camera interpolation")
     ));
 }
+
+#[test]
+fn smooth_camera_curves_keep_monotonic_motion() {
+    let animation = node(
+        "AnimInfo",
+        Value::None,
+        vec![Node {
+            name: "FCurve",
+            value: Value::None,
+            properties: HashMap::from([("Type", "ImageRotation")]),
+            children: vec![
+                node("Frame", Value::Numbers(vec![0.0, 2.0, 4.0]), Vec::new()),
+                node("Value", Value::Numbers(vec![0.0, 4.0, 6.0]), Vec::new()),
+            ],
+        }],
+    );
+    let rotation = CameraCurve::read(&animation, "ImageRotation", None).unwrap();
+    assert_eq!(rotation.at(1.0), Some(1.75));
+    assert_eq!(rotation.at(3.0), Some(5.25));
+
+    let invalid = node(
+        "FCurve",
+        Value::None,
+        vec![
+            node("Frame", Value::Tags(Vec::new()), Vec::new()),
+            node("Tag", Value::Numbers(Vec::new()), Vec::new()),
+        ],
+    );
+    assert!(invalid.numbers("Frame").is_none());
+    assert!(invalid.strings("Tag").is_none());
+}

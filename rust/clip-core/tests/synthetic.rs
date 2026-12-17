@@ -352,3 +352,61 @@ fn cli_reports_metadata_and_writes_previews_packages_and_layers() -> Result<()> 
     assert_eq!((reader.info().width, reader.info().height), (16, 12));
     Ok(())
 }
+
+#[test]
+fn reads_still_documents_without_an_optional_cut_bank_and_detects_a_missing_footer() -> Result<()> {
+    let root = TempDir::new()?;
+    let path = fixture_with_database(root.path(), |db| {
+        db.execute_batch("DROP TABLE AnimationCutBank; DELETE FROM TimeLine;")?;
+        Ok(())
+    })?;
+    let document = Document::open(&path, None)?;
+    assert!(document.metadata.timelines.is_empty());
+    assert_eq!(document.metadata.timeline, "Still image");
+
+    let mut bytes = fs::read(&path)?;
+    let footer = bytes.len() - 16;
+    bytes[footer..footer + 8].copy_from_slice(b"CHNKTest");
+    fs::write(&path, bytes)?;
+    assert!(matches!(
+        Document::open(&path, None),
+        Err(error) if format!("{error:#}").contains("The CLIP footer is missing")
+    ));
+    Ok(())
+}
+
+#[test]
+fn unsupported_camera_interpolation_preserves_the_other_tracks() -> Result<()> {
+    let root = TempDir::new()?;
+    let path = fixture_with_database(root.path(), |db| {
+        install_camera(db)?;
+        db.execute_batch(
+            "UPDATE Layer SET LayerUuid = 'camera' WHERE MainId = 8;
+             UPDATE Track SET TrackNextIndex = 3 WHERE MainId = 2;",
+        )?;
+        let mut mixer = include_bytes!("../../../tests/fixtures/synthetic-camera.mixer").to_vec();
+        let offset = mixer
+            .windows(6)
+            .position(|bytes| bytes == b"Smooth")
+            .unwrap();
+        mixer[offset..offset + 6].copy_from_slice(b"Custom");
+        let checksum = crc32fast::hash(&mixer[16..]).to_le_bytes();
+        mixer[12..16].copy_from_slice(&checksum);
+        db.execute(
+            "INSERT INTO Track VALUES (3, 0, 2005, 'camera', ?1, ?2)",
+            rusqlite::params![mixer.as_slice(), mixer.len()],
+        )?;
+        Ok(())
+    })?;
+    let document = Document::open(path, None)?;
+    assert!(document.metadata.camera_size.is_none());
+    assert_eq!(document.metadata.tracks[0].name, "A");
+    assert!(
+        document
+            .metadata
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("Unsupported CLIP camera interpolation"))
+    );
+    Ok(())
+}

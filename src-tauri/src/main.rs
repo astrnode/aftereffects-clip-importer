@@ -436,7 +436,17 @@ fn main() {
         Err(error) => (Desktop::default(), Some(message(error))),
     };
     let handoff = desktop.handoff.clone();
-    let app = tauri::Builder::default()
+    let app = build_app(tauri::Builder::default(), desktop, startup_error)
+        .expect("Build the Clip Bridge desktop app");
+    app.run(move |_, event| finish_app(&handoff, event));
+}
+
+fn build_app(
+    builder: tauri::Builder<tauri::Wry>,
+    desktop: Desktop,
+    startup_error: Option<String>,
+) -> tauri::Result<tauri::App> {
+    builder
         .plugin(tauri_plugin_dialog::init())
         .manage(desktop)
         .setup(move |app| {
@@ -458,33 +468,35 @@ fn main() {
             camera_outline,
             export_animation
         ])
-        .on_window_event(|window, event| {
-            if let WindowEvent::DragDrop(event) = event {
-                use tauri::DragDropEvent;
-                match event {
-                    DragDropEvent::Enter { .. } => {
-                        let _ = window.emit("clip-drag", true);
-                    }
-                    DragDropEvent::Leave => {
-                        let _ = window.emit("clip-drag", false);
-                    }
-                    DragDropEvent::Drop { paths, .. } => {
-                        let _ = window.emit("clip-drag", false);
-                        if let Some(path) = paths.first() {
-                            let _ = window.emit("clip-drop", path);
-                        }
-                    }
-                    _ => {}
+        .on_window_event(forward_window_event)
+        .build(tauri::generate_context!())
+}
+
+fn forward_window_event(window: &tauri::Window, event: &WindowEvent) {
+    if let WindowEvent::DragDrop(event) = event {
+        use tauri::DragDropEvent;
+        match event {
+            DragDropEvent::Enter { .. } => {
+                let _ = window.emit("clip-drag", true);
+            }
+            DragDropEvent::Leave => {
+                let _ = window.emit("clip-drag", false);
+            }
+            DragDropEvent::Drop { paths, .. } => {
+                let _ = window.emit("clip-drag", false);
+                if let Some(path) = paths.first() {
+                    let _ = window.emit("clip-drop", path);
                 }
             }
-        })
-        .build(tauri::generate_context!())
-        .expect("Build the Clip Bridge desktop app");
-    app.run(move |_, event| {
-        if matches!(event, tauri::RunEvent::Exit) {
-            cancel_handoff(&handoff);
+            _ => {}
         }
-    });
+    }
+}
+
+fn finish_app(handoff: &Mutex<Option<Handoff>>, event: tauri::RunEvent) {
+    if matches!(event, tauri::RunEvent::Exit) {
+        cancel_handoff(handoff);
+    }
 }
 
 fn cancel_handoff(handoff: &Mutex<Option<Handoff>>) {
