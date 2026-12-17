@@ -24,5 +24,79 @@ jobs:
           sudo apt-get install --no-install-recommends -y \
             build-essential pkg-config libdbus-1-dev libwebkit2gtk-4.1-dev \
             libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
-      - name: Run Rust workspace tests
-        run: cargo test --locked --workspace
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
+        with:
+          tool: cargo-llvm-cov@0.9.4
+      - name: Run Rust workspace tests with coverage
+        run: |
+          rustup component add llvm-tools-preview
+          mkdir -p coverage
+          cargo llvm-cov --locked --workspace --lcov --output-path coverage/rust.lcov
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Run viewer tests with coverage
+        run: |
+          npm ci --ignore-scripts
+          npm run coverage:web
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-test.txt
+      - name: Run reference tool tests with coverage
+        run: |
+          python -m pip install -r requirements-test.txt
+          python -m coverage run --source=. -m unittest discover -s tests/python
+          python -m coverage xml --include='clipbridge/*,tools/*' -o coverage/python.xml
+      - name: Check After Effects smoke script syntax
+        run: node --check < 'tests/aftereffects/Smoke Import.jsx'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-reports
+          path: |
+            coverage/rust.lcov
+            coverage/web/lcov.info
+            coverage/python.xml
+          if-no-files-found: error
+          retention-days: 7
+
+  coverage:
+    name: Codecov (${{ matrix.flag }})
+    needs: validate
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - flag: rust
+            report: coverage/rust.lcov
+          - flag: web
+            report: coverage/web/lcov.info
+          - flag: python
+            report: coverage/python.xml
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-reports
+          path: coverage
+          digest-mismatch: error
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          version: v11.3.2
+          use_oidc: true
+          files: ${{ matrix.report }}
+          flags: ${{ matrix.flag }}
+          disable_search: true
+          fail_ci_if_error: true

@@ -1,0 +1,14 @@
+{
+  "name": "clip-importer-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:web": "vitest run",
+    "coverage:web": "vitest run --coverage"
+  },
+  "devDependencies": {
+    "@vitest/coverage-v8": "5.1.2",
+    "jsdom": "31.3.0",
+    "vitest": "5.1.2"
+  }
+}
