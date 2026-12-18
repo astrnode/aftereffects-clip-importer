@@ -196,7 +196,7 @@ fn camera_keyframes_control_the_viewfinder_and_export() -> Result<()> {
         let mixer = include_bytes!("../../../tests/fixtures/synthetic-camera.mixer");
         db.execute(
             "INSERT INTO Track VALUES (3, 0, 2005, 'camera', ?1, ?2)",
-            rusqlite::params![mixer.as_slice(), mixer.len()],
+            rusqlite::params![mixer.as_slice(), i64::try_from(mixer.len())?],
         )?;
         Ok(())
     })?;
@@ -394,7 +394,7 @@ fn unsupported_camera_interpolation_preserves_the_other_tracks() -> Result<()> {
         mixer[12..16].copy_from_slice(&checksum);
         db.execute(
             "INSERT INTO Track VALUES (3, 0, 2005, 'camera', ?1, ?2)",
-            rusqlite::params![mixer.as_slice(), mixer.len()],
+            rusqlite::params![mixer.as_slice(), i64::try_from(mixer.len())?],
         )?;
         Ok(())
     })?;
