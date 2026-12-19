@@ -2,6 +2,8 @@
   "version": 1,
   "setup": {
     "commands": [
+      { "command": "npm", "args": ["ci", "--ignore-scripts"] },
+      { "command": "npm", "args": ["run", "build:web"] },
       { "command": "node", "args": [".astrnode/setup-development.mjs"] }
     ]
   }
