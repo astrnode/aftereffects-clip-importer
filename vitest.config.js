@@ -6,7 +6,7 @@ export default defineConfig({
     environment: "jsdom",
     coverage: {
       provider: "v8",
-      include: ["clipbridge/web/viewer.js"],
+      include: ["clipbridge/web/viewer.js", "clipbridge/web/components.jsx"],
       reporter: ["text", "lcov"],
       reportsDirectory: "coverage/web",
     },

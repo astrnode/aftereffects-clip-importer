@@ -18,6 +18,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Install and build viewer
+        run: |
+          npm ci --ignore-scripts
+          npm run build:web
       - name: Install Tauri build dependencies
         run: |
           sudo apt-get update
@@ -44,14 +52,8 @@ jobs:
           rustup toolchain install "$RUST_COVERAGE_TOOLCHAIN" --profile minimal --component llvm-tools-preview
           mkdir -p coverage
           xvfb-run -a dbus-run-session -- cargo +"$RUST_COVERAGE_TOOLCHAIN" llvm-cov --locked --workspace --lcov --output-path coverage/rust.lcov
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: npm
       - name: Run viewer tests with coverage
-        run: |
-          npm ci --ignore-scripts
-          npm run coverage:web
+        run: npm run coverage:web
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"

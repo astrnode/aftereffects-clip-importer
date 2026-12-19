@@ -32,6 +32,7 @@ Install Node.js with npm and the platform dependencies for Tauri. [Tauri build p
 ```sh
 git clone https://github.com/astrnode/aftereffects-clip-importer.git
 cd aftereffects-clip-importer
+npm ci --ignore-scripts
 ```
 
 On macOS, the build writes the app bundle to `target/release/bundle/macos/`. [Tauri macOS app bundles](https://v2.tauri.app/distribute/macos-application-bundle/)
@@ -46,7 +47,9 @@ On Windows, the build writes the installer to `target/release/bundle/nsis/`. It 
 npm exec --yes --package @tauri-apps/cli@2.12.6 -- tauri build --bundles nsis
 ```
 
-Both bundles include the launcher under `After Effects/Clip Bridge.jsx` in the app resources. For an unbundled development build, run `cargo build --locked -p clip-bridge`.
+Both bundles include the launcher under `After Effects/Clip Bridge.jsx` in the app resources. Tauri builds the frontend automatically. For a direct Cargo development build, run `npm run build:web` before `cargo build --locked -p clip-bridge`.
+
+The viewer uses AstrUI. The local package in `vendor/` is built from AstrUI's `feature/components` worktree so that the new components can be used before they are published to npm.
 
 ## Renderer verification
 
@@ -71,7 +74,7 @@ Use the development-only [pixel comparator](tools/compare_layers.py) with Pillow
 
 The reader follows the embedded SQLite layer tree and external tile references. It composites child artwork for folder cels and uses Clip Studio’s saved full-resolution raster data when present, including for vector layers. Uncached vector strokes use an approximate brush and produce an import note. Pixel parity depends on the features used in the source file. [Raster format measurements](https://github.com/wamsoft/clipparse/blob/master/docs/CLIP_FORMAT.md) · [Vector format measurements](https://github.com/Aodaruma/clipfile-rs/blob/main/docs/vector.md) · [Action mixer measurements](https://github.com/Aodaruma/clipfile-rs/blob/main/docs/format-analysis.md)
 
-The Python viewer and reader remain available as development references. The desktop binaries embed the web UI, and their rendering and After Effects export path run entirely through Rust.
+The Python viewer and reader remain available as development references. Build the viewer with `npm ci --ignore-scripts` and `npm run build:web` before starting the Python viewer. The desktop binaries embed the web UI, and their rendering and After Effects export path run entirely through Rust.
 
 ## Tests and coverage
 
@@ -81,6 +84,7 @@ With `cargo-llvm-cov`, the Rust LLVM tools component, and the desktop build depe
 
 ```sh
 mkdir -p coverage
+npm run build:web
 cargo llvm-cov --locked --workspace --lcov --output-path coverage/rust.lcov
 ```
 

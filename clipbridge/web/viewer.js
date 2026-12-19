@@ -1,14 +1,13 @@
 "use strict";
 
+import React from "react";
+import { createRoot } from "react-dom/client";
+import "@astrnode/astrui/styles.css";
+import "./style.css";
+import { Viewer } from "./components.jsx";
+
 const byId = id => document.getElementById(id);
-const fileInput = byId("file");
-const picture = byId("picture");
-const cameraGuide = byId("camera-guide");
-const scrub = byId("scrub");
-const play = byId("play");
-const status = byId("status");
-const crop = byId("viewport");
-const folder = byId("folder");
+export const root = createRoot(byId("app"));
 const token = window.location.hash.slice(1);
 const desktop = window.__TAURI__;
 let afterEffectsProject = null;
@@ -22,6 +21,30 @@ let busy = false;
 let playStart = null;
 let startFrame = 0;
 let raf = null;
+let currentFrame = 0;
+let view = "0";
+let views = [];
+let folders = [];
+let folderId = "";
+let hiddenTracks = false;
+let warnings = [];
+let dragging = false;
+let notice = { text: "", error: false };
+
+function render() {
+  root.render(React.createElement(Viewer, {
+    clip, busy, project: afterEffectsProject, dragging, message: notice,
+    view, views, folders, folderId, frame: currentFrame, selectedCel,
+    hiddenTracks, warnings, playing: raf !== null, previewURL: pictureURL,
+    camera: Boolean(pictureOutline && !selectedCel && view === "camera"),
+    actions: {
+      chooseFile, load, dropFiles, rejectFiles, selectTimeline, selectView,
+      selectFolder, selectCel, seek, playback, scrub: scrubFrame, drawCameraGuide,
+      showHiddenTracks, chooseTrack, selectExposure, exportAnimation,
+      dismissMessage: () => message(""),
+    },
+  }));
+}
 
 async function request(path, options = {}) {
   const response = await fetch(path, {
@@ -36,16 +59,13 @@ async function request(path, options = {}) {
 }
 
 function message(text, error = false) {
-  status.textContent = text;
-  status.hidden = !text;
-  status.classList.toggle("error", error);
+  notice = { text, error };
+  render();
 }
 
 function lock(value) {
   busy = value;
-  for (const id of ["open", "browse", "export", "timeline", "viewport"]) {
-    byId(id).disabled = value || (id === "export" && !clip);
-  }
+  render();
 }
 
 async function load(file) {
@@ -69,15 +89,11 @@ async function load(file) {
     message(error?.message ?? String(error), true);
   } finally {
     lock(false);
-    fileInput.value = "";
   }
 }
 
-function option(value, text) {
-  const node = document.createElement("option");
-  node.value = value;
-  node.textContent = text;
-  return node;
+function option(value, label, isDisabled = false) {
+  return { value, label, isDisabled };
 }
 
 function openDocument(data, preserveView = false) {
@@ -85,139 +101,73 @@ function openDocument(data, preserveView = false) {
   clip = data;
   selectedCel = null;
   pictureOutline = null;
-  cameraGuide.hidden = true;
-  byId("drop").hidden = true;
-  byId("workspace").hidden = false;
-  document.querySelector(".file-info").hidden = false;
-  byId("document-name").textContent = clip.name;
-  const cameraSize = clip.cameraSize ? "  /  " + clip.cameraSize.join(" × ") + " camera" : "";
-  byId("document-specs").textContent = clip.canvas.join(" × ") + "  /  " + clip.fps + " fps  /  " +
-    (clip.end - clip.start) + " frames" + cameraSize;
-  const timelines = clip.timelines.length ? clip.timelines : [{id: clip.timelineId, name: clip.timeline}];
-  byId("timeline").replaceChildren(...timelines.map(t => option(t.id, t.name)));
-  byId("timeline").value = clip.timelineId;
   const hasCamera = Boolean(desktop && clip.cameraSize);
-  const previousView = crop.value;
-  const cropOption = option("1", hasCamera ? "Fixed crop preview" : "Output crop");
-  cropOption.disabled = !clip.crop;
-  const views = [option("0", "Full canvas"), cropOption];
+  const previousView = view;
+  views = [option("0", "Full canvas"), option("1", hasCamera ? "Fixed crop preview" : "Output crop", !clip.crop)];
   if (hasCamera) views.unshift(option("camera", "Camera guide"));
-  crop.replaceChildren(...views);
-  const previousAvailable = views.some(view => view.value === previousView && !view.disabled);
-  if (hasCamera && (!preserveView || !hadCamera || !previousAvailable)) crop.value = "camera";
-  else crop.value = previousAvailable ? previousView : "0";
-  const folders = clip.tracks.filter(t => t.cels.length && (t.kind === "animation" || clip.timelines.length === 0));
-  folder.replaceChildren(...folders.map(t => option(t.id, t.name)));
-  folder.disabled = folders.length === 0;
-  folder.value = (folders.find(t => t.visible && t.exposures.length) || folders[0])?.id ?? "";
-  scrub.min = clip.start;
-  scrub.max = clip.end - 1;
-  showWarnings(clip.warnings);
-  showDrawings();
-  showTracks();
+  const previousAvailable = views.some(option => option.value === previousView && !option.isDisabled);
+  if (hasCamera && (!preserveView || !hadCamera || !previousAvailable)) view = "camera";
+  else view = previousAvailable ? previousView : "0";
+  folders = clip.tracks.filter(t => t.cels.length && (t.kind === "animation" || clip.timelines.length === 0));
+  folderId = String((folders.find(t => t.visible && t.exposures.length) || folders[0])?.id ?? "");
+  warnings = clip.warnings;
   seek(clip.current);
 }
 
-function showWarnings(warnings) {
-  const section = byId("warnings");
-  section.hidden = warnings.length === 0;
-  section.querySelector("ul").replaceChildren(...warnings.map(warning => {
-    const item = document.createElement("li");
-    item.textContent = warning;
-    return item;
-  }));
-}
-
-function showDrawings() {
-  const track = clip.tracks.find(t => t.id === Number(folder.value));
-  const buttons = (track?.cels || []).map(cel => {
-    const button = document.createElement("button");
-    button.textContent = cel.name;
-    button.title = track.name + " · " + cel.name;
-    button.setAttribute("aria-pressed", String(selectedCel?.id === cel.id));
-    button.addEventListener("click", () => {
-      pause();
-      selectedCel = cel;
-      showDrawings();
-      updateLabel();
-      refresh();
-    });
-    return button;
-  });
-  byId("drawings").replaceChildren(...buttons);
-  byId("back-to-frame").hidden = !selectedCel;
-}
-
-function showTracks() {
-  const tracks = clip.tracks.filter(t => t.kind === "animation" && (t.visible || byId("hidden-tracks").checked));
-  const duration = clip.end - clip.start;
-  byId("tracks").replaceChildren(...tracks.map(track => {
-    const row = document.createElement("div");
-    row.className = "track" + (track.visible ? "" : " track-hidden");
-    const label = document.createElement("button");
-    label.className = "track-select";
-    label.textContent = track.name;
-    label.disabled = !track.cels.length;
-    label.addEventListener("click", () => {
-      folder.value = track.id;
-      showDrawings();
-    });
-    const lane = document.createElement("div");
-    lane.className = "lane";
-    for (const exposure of track.exposures) {
-      const cel = track.cels.find(c => c.id === exposure.cel);
-      const mark = document.createElement("button");
-      mark.className = "exposure";
-      mark.textContent = cel.name;
-      mark.style.left = (exposure.start - clip.start) * 100 / duration + "%";
-      mark.style.width = (exposure.end - exposure.start) * 100 / duration + "%";
-      mark.dataset.start = exposure.start;
-      mark.dataset.end = exposure.end;
-      const details = `${track.name} ${cel.name} · frames ${exposure.start}–${exposure.end - 1} · ${exposure.end - exposure.start} frames`;
-      mark.title = details;
-      mark.setAttribute("aria-label", details);
-      mark.addEventListener("click", () => {
-        pause();
-        folder.value = track.id;
-        showDrawings();
-        seek(exposure.start);
-      });
-      lane.append(mark);
-    }
-    row.append(label, lane);
-    return row;
-  }));
-  updateLabel();
-}
-
-function updateLabel() {
-  const frame = Number(scrub.value);
-  const label = byId("frame-label");
-  label.textContent = selectedCel ? "Drawing " + selectedCel.name : `Frame ${frame} / ${clip.end - 1}`;
-  for (const mark of document.querySelectorAll(".exposure")) {
-    mark.classList.toggle("active", !selectedCel && frame >= Number(mark.dataset.start) && frame < Number(mark.dataset.end));
-  }
-}
-
-function seek(frame) {
-  if (selectedCel) {
-    selectedCel = null;
-    showDrawings();
-  }
-  scrub.value = frame;
-  updateLabel();
+function selectCel(cel) {
+  pause();
+  selectedCel = cel;
   refresh();
 }
 
+function selectFolder(id) {
+  folderId = id;
+  seek(currentFrame);
+}
+
+function chooseTrack(id) {
+  folderId = String(id);
+  render();
+}
+
+function selectExposure(id, frame) {
+  pause();
+  folderId = String(id);
+  seek(frame);
+}
+
+function showHiddenTracks(checked) {
+  hiddenTracks = checked;
+  render();
+}
+
+function selectView(value) {
+  view = value;
+  refresh();
+}
+
+function seek(frame) {
+  selectedCel = null;
+  currentFrame = Number(frame);
+  refresh();
+}
+
+function scrubFrame(frame) {
+  pause();
+  seek(frame);
+}
+
 function refresh() {
-  if (selectedCel || crop.value !== "camera") cameraGuide.hidden = true;
+  render();
   latest++;
   if (!rendering) void drawPreview();
 }
 
-function drawCameraGuide() {
+function drawCameraGuide(event) {
+  const picture = event.currentTarget;
+  const cameraGuide = byId("camera-guide");
   const {naturalWidth: width, naturalHeight: height} = picture;
-  if (!pictureOutline || !width || !height || selectedCel || crop.value !== "camera") {
+  if (!pictureOutline || !width || !height || selectedCel || view !== "camera") {
     cameraGuide.hidden = true;
     return;
   }
@@ -243,15 +193,13 @@ function drawCameraGuide() {
   cameraGuide.hidden = false;
 }
 
-picture.addEventListener("load", drawCameraGuide);
-
 async function drawPreview() {
   rendering = true;
   const renderId = latest;
   const previewClip = clip;
-  const frame = Number(scrub.value);
+  const frame = currentFrame;
   const cel = selectedCel?.id ?? null;
-  const previewView = crop.value;
+  const previewView = view;
   const guide = previewView === "camera" && cel === null;
   try {
     let png;
@@ -268,12 +216,12 @@ async function drawPreview() {
       const path = cel === null ? "/api/frame?frame=" + frame : "/api/cel?id=" + cel;
       png = await (await request(path + "&crop=" + previewView)).blob();
     }
-    if (previewClip !== clip || previewView !== crop.value || (renderId !== latest && raf === null)) return;
+    if (previewClip !== clip || previewView !== view || (renderId !== latest && raf === null)) return;
     const url = URL.createObjectURL(png);
     if (pictureURL) URL.revokeObjectURL(pictureURL);
     pictureURL = url;
     pictureOutline = outline;
-    picture.src = url;
+    render();
   } catch (error) {
     if (renderId === latest) message(error?.message ?? String(error), true);
   } finally {
@@ -285,15 +233,14 @@ async function drawPreview() {
 function pause() {
   if (raf !== null) cancelAnimationFrame(raf);
   raf = null;
-  play.textContent = "▶";
-  play.setAttribute("aria-label", "Play animation");
+  render();
 }
 
 function advance(now) {
   if (playStart === null) playStart = now;
   const length = clip.end - clip.start;
   const next = clip.start + (startFrame - clip.start + Math.floor((now - playStart) * clip.fps / 1000)) % length;
-  if (next !== Number(scrub.value) || selectedCel) seek(next);
+  if (next !== currentFrame || selectedCel) seek(next);
   raf = requestAnimationFrame(advance);
 }
 
@@ -302,17 +249,16 @@ function playback() {
     pause();
     return;
   }
-  startFrame = Number(scrub.value);
+  startFrame = currentFrame;
   playStart = null;
-  play.textContent = "Ⅱ";
-  play.setAttribute("aria-label", "Pause animation");
   raf = requestAnimationFrame(advance);
+  render();
 }
 
 async function chooseFile() {
   if (busy) return;
   if (!desktop) {
-    fileInput.click();
+    byId("file").click();
     return;
   }
   try {
@@ -323,71 +269,80 @@ async function chooseFile() {
   }
 }
 
-for (const id of ["open", "browse"]) byId(id).addEventListener("click", chooseFile);
+function setDragging(active) {
+  dragging = active;
+  render();
+}
+
+function dropFiles(files) {
+  if (!desktop) load(files[0]);
+}
+
+function rejectFiles() {
+  message("Choose a Clip Studio Paint .clip file.", true);
+}
+
 if (desktop) {
-  desktop.event.listen("clip-drag", event => document.body.classList.toggle("dragging", event.payload));
-  desktop.event.listen("clip-drop", event => load(event.payload));
+  desktop.event.listen("clip-drag", event => setDragging(event.payload));
+  desktop.event.listen("clip-drop", event => {
+    setDragging(false);
+    return load(event.payload);
+  });
 } else {
-  fileInput.addEventListener("change", () => load(fileInput.files[0]));
   window.addEventListener("dragover", event => {
     if (!event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
-    document.body.classList.add("dragging");
+    setDragging(true);
   });
   window.addEventListener("dragleave", event => {
-    if (!event.relatedTarget) document.body.classList.remove("dragging");
+    if (!event.relatedTarget) setDragging(false);
   });
   window.addEventListener("drop", event => {
+    setDragging(false);
+    if (event.defaultPrevented) return;
     event.preventDefault();
-    document.body.classList.remove("dragging");
     load(event.dataTransfer.files[0]);
   });
 }
 
-scrub.addEventListener("input", () => { pause(); seek(scrub.value); });
-play.addEventListener("click", playback);
-crop.addEventListener("change", refresh);
-folder.addEventListener("change", () => seek(scrub.value));
-byId("back-to-frame").addEventListener("click", () => seek(scrub.value));
-byId("hidden-tracks").addEventListener("change", showTracks);
-byId("timeline").addEventListener("change", async event => {
+async function selectTimeline(value) {
   pause();
   lock(true);
   try {
-    const id = Number(event.target.value);
+    const id = Number(value);
     const metadata = desktop ? await desktop.core.invoke("select_timeline", {id}) :
       await (await request("/api/timeline?id=" + id, {method: "POST"})).json();
     openDocument(metadata, true);
   } catch (error) {
-    byId("timeline").value = clip.timelineId;
     message(error?.message ?? String(error), true);
   } finally {
     lock(false);
   }
-});
-byId("export").addEventListener("click", async () => {
+}
+
+async function exportAnimation() {
   pause();
   lock(true);
   message("Rendering full-resolution drawings…");
   try {
     if (desktop) {
-      const receipt = await desktop.core.invoke("export_animation", {crop: crop.value === "1"});
+      const receipt = await desktop.core.invoke("export_animation", {crop: view === "1"});
       if (!receipt) {
         message("");
         return;
       }
-      showWarnings(receipt.warnings);
+      warnings = receipt.warnings;
       if (receipt.sentToAfterEffects) {
         message(`Sent ${receipt.count} drawings to ${afterEffectsProject}.`);
         afterEffectsProject = null;
-        updateImportTarget();
+        render();
       } else {
         const saved = "Run the saved script from After Effects. " + receipt.script;
         message(receipt.handoffError ? receipt.handoffError + " " + saved : saved, Boolean(receipt.handoffError));
       }
       return;
     }
-    const response = await request("/api/export?crop=" + crop.value, {method: "POST"});
+    const response = await request("/api/export?crop=" + view, {method: "POST"});
     const url = URL.createObjectURL(await response.blob());
     const link = document.createElement("a");
     link.href = url;
@@ -396,18 +351,12 @@ byId("export").addEventListener("click", async () => {
     setTimeout(() => URL.revokeObjectURL(url), 5000);
     message("Export downloaded. Unzip it and run Import into After Effects.jsx in After Effects.");
     const metadata = await (await request("/api/document")).json();
-    showWarnings(metadata.warnings);
+    warnings = metadata.warnings;
   } catch (error) {
     message(error?.message ?? String(error), true);
   } finally {
     lock(false);
   }
-});
-
-function updateImportTarget() {
-  byId("export").textContent = afterEffectsProject ? "Import as Comp" : "Export for After Effects";
-  byId("import-target").textContent = afterEffectsProject ? "After Effects project · " + afterEffectsProject : "";
-  byId("import-target").hidden = !afterEffectsProject;
 }
 
 async function initialize() {
@@ -416,7 +365,7 @@ async function initialize() {
       project: null, document: await (await request("/api/document")).json()
     };
     afterEffectsProject = context.project;
-    updateImportTarget();
+    render();
     if (context.document) {
       openDocument(context.document);
       lock(false);
@@ -426,4 +375,5 @@ async function initialize() {
   }
 }
 
+render();
 void initialize();

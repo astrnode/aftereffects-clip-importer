@@ -3,7 +3,11 @@
   "productName": "Clip Bridge",
   "version": "0.1.0",
   "identifier": "com.clipbridge.desktop",
-  "build": { "frontendDist": "../clipbridge/web" },
+  "build": {
+    "beforeBuildCommand": "npm run build:web",
+    "beforeDevCommand": { "script": "npm run build:web", "wait": true },
+    "frontendDist": "../clipbridge/web-dist"
+  },
   "app": {
     "withGlobalTauri": true,
     "windows": [
