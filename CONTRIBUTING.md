@@ -1,5 +1,12 @@
 # Contributing to After Effects Clip Importer
 
+<p align="center">
+  <a href="rust/clip-core"><img src="https://img.shields.io/badge/Rust-000000?style=flat&amp;logo=rust&amp;logoColor=white" alt="Rust"></a>
+  <a href="src-tauri"><img src="https://img.shields.io/badge/Tauri-24C8DB?style=flat&amp;logo=tauri&amp;logoColor=black" alt="Tauri"></a>
+  <a href="clipbridge/web"><img src="https://img.shields.io/badge/React-61DAFB?style=flat&amp;logo=react&amp;logoColor=black" alt="React"></a>
+  <a href="rust/clip-core/Cargo.toml"><img src="https://img.shields.io/badge/SQLite-003B57?style=flat&amp;logo=sqlite&amp;logoColor=white" alt="SQLite"></a>
+</p>
+
 For installation and app usage, see the [README](README.md).
 
 ## Build the desktop app

@@ -1,10 +1,18 @@
 # After Effects Clip Importer
 
 <p align="center">
-  <a href="https://github.com/astrnode/aftereffects-clip-importer/actions/workflows/ci.yml?query=branch%3Adevelop"><img src="https://github.com/astrnode/aftereffects-clip-importer/actions/workflows/ci.yml/badge.svg?branch=develop" alt="CI on develop"></a>
+  <a href="https://github.com/astrnode/aftereffects-clip-importer/releases/latest"><img src="https://img.shields.io/github/v/release/astrnode/aftereffects-clip-importer?style=flat" alt="Latest release"></a>
+  <a href="https://github.com/astrnode/aftereffects-clip-importer/releases"><img src="https://img.shields.io/github/downloads/astrnode/aftereffects-clip-importer/total?style=flat" alt="Total release downloads"></a>
+  <a href="https://github.com/astrnode/aftereffects-clip-importer"><img src="https://img.shields.io/github/stars/astrnode/aftereffects-clip-importer?style=flat" alt="GitHub stars"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-blue.svg" alt="GPL-3.0-only license"></a>
-  <a href=".github/dependabot.yml"><img src="https://img.shields.io/badge/Dependabot-enabled-025E8C?logo=dependabot&amp;logoColor=white" alt="Dependabot"></a>
+  <br>
+  <a href="#windows"><img src="https://img.shields.io/badge/Windows-0078D6?style=flat" alt="Windows"></a>
+  <a href="#macos"><img src="https://img.shields.io/badge/macOS-000000?style=flat&amp;logo=apple&amp;logoColor=white" alt="macOS"></a>
+  <a href="https://github.com/astrnode/aftereffects-clip-importer/releases/latest"><img src="https://img.shields.io/badge/Linux%20(Standalone)-FCC624?style=flat&amp;logo=linux&amp;logoColor=black" alt="Linux (Standalone)"></a>
+  <br>
+  <a href="https://github.com/astrnode/aftereffects-clip-importer/actions/workflows/ci.yml?query=branch%3Adevelop"><img src="https://github.com/astrnode/aftereffects-clip-importer/actions/workflows/ci.yml/badge.svg?branch=develop" alt="CI on develop"></a>
   <a href="https://app.codecov.io/gh/astrnode/aftereffects-clip-importer"><img src="https://codecov.io/gh/astrnode/aftereffects-clip-importer/branch/develop/graph/badge.svg?flag=rust" alt="Rust coverage on develop"></a>
+  <a href=".github/dependabot.yml"><img src="https://img.shields.io/badge/Dependabot-enabled-025E8C?logo=dependabot&amp;logoColor=white" alt="Dependabot"></a>
 </p>
 
 After Effects Clip Importer opens Clip Studio Paint `.clip` files in a desktop window. Preview the timeline and import the original cel exposures as editable After Effects layers.
