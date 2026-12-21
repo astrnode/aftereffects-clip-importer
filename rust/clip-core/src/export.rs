@@ -120,7 +120,7 @@ struct IndividualLayer {
 }
 
 pub fn suggested_destination(parent: &Path, title: &str) -> PathBuf {
-    let folder = format!("{} - Clip Bridge", portable(title));
+    let folder = format!("{} - After Effects Clip Importer", portable(title));
     let mut candidate = parent.join(&folder);
     for revision in 2.. {
         if !candidate.exists() {

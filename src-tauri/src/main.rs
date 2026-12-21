@@ -59,7 +59,7 @@ impl Handoff {
             })
             .map_err(|error| {
                 explain_permission(error, "Access to the After Effects request was denied. \
-                    Close this window and run the updated Clip Bridge.jsx included with the app. \
+                    Close this window and run the updated After Effects Clip Importer.jsx included with the app. \
                     If the issue persists, check that your account can read and write the request folder.")
             })?;
         let request: RequestFile = serde_json::from_reader(file).with_context(|| {

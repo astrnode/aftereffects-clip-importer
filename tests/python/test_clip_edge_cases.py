@@ -122,7 +122,7 @@ class ViewerTransportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, viewer.ViewerServer(0, Path(folder)) as server:
             request.server = server
             request.path = "/api/document"
-            request.headers = {"Host": f"127.0.0.1:{server.server_port}", "X-Clip-Bridge": server.token}
+            request.headers = {"Host": f"127.0.0.1:{server.server_port}", "X-Aftereffects-Clip-Importer": server.token}
             with patch.object(request, "_api", side_effect=BrokenPipeError):
                 request._handle("GET")
             with patch.object(request, "_api", side_effect=ClipError("bad request")), \

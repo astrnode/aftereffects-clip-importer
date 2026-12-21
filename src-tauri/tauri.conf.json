@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "After Effects Clip Importer",
   "version": "0.0.1",
-  "identifier": "com.clipbridge.desktop",
+  "identifier": "com.astrnode.aftereffects-clip-importer",
   "build": {
     "beforeBuildCommand": "npm run build:web",
     "beforeDevCommand": "npm run dev:web",
@@ -27,7 +27,7 @@
       "csp": "default-src 'self'; img-src 'self' blob:; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
       "capabilities": [
         {
-          "identifier": "clipbridge-main",
+          "identifier": "aftereffects-clip-importer-main",
           "windows": ["main"],
           "permissions": ["core:event:default"]
         }
@@ -38,7 +38,7 @@
     "active": true,
     "targets": ["app", "dmg", "nsis", "deb", "appimage"],
     "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
-    "resources": { "../aftereffects/Clip Bridge.jsx": "After Effects/Clip Bridge.jsx" },
+    "resources": { "../aftereffects/After Effects Clip Importer.jsx": "After Effects/After Effects Clip Importer.jsx" },
     "windows": { "webviewInstallMode": { "type": "offlineInstaller" } }
   }
 }

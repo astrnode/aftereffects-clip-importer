@@ -38,7 +38,7 @@ fn desktop_executable_shuts_down_a_valid_handoff_and_displays_an_invalid_request
 
 fn launch_and_close(request: &Path, expected_windows: usize) -> Result<()> {
     let config = tempfile::tempdir()?;
-    let mut app = Command::new(env!("CARGO_BIN_EXE_clip-bridge"))
+    let mut app = Command::new(env!("CARGO_BIN_EXE_aftereffects-clip-importer"))
         .env("XDG_CONFIG_HOME", config.path().join("config"))
         .env("XDG_DATA_HOME", config.path().join("data"))
         .env("XDG_CACHE_HOME", config.path().join("cache"))

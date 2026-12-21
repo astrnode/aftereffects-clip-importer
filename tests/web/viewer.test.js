@@ -196,10 +196,10 @@ it("uses the local viewer API for a browser upload and its frame preview", async
     await act(async () => fireEvent.change(byId("file")));
     await vi.waitFor(() => expect(byId("picture").src).toBe("blob:preview-1"));
     expect(fetch).toHaveBeenCalledWith("/api/open", {
-      method: "POST", body: file, headers: { "X-Clip-Bridge": "fixture-token", "X-Clip-Name": "Sample.clip" },
+      method: "POST", body: file, headers: { "X-Aftereffects-Clip-Importer": "fixture-token", "X-Clip-Name": "Sample.clip" },
     });
     expect(fetch).toHaveBeenCalledWith("/api/frame?frame=2&crop=0", {
-      headers: { "X-Clip-Bridge": "fixture-token" },
+      headers: { "X-Aftereffects-Clip-Importer": "fixture-token" },
     });
   } finally {
     window.location.hash = "";
@@ -343,11 +343,11 @@ it("uses the browser file picker, handles drag feedback, and downloads the expor
   await vi.waitFor(() => expect(selected("timeline")).toBe("2"));
   await vi.waitFor(() => expect(byId("export").disabled).toBe(false));
   expect(fetch).toHaveBeenCalledWith("/api/timeline?id=2", {
-    method: "POST", headers: { "X-Clip-Bridge": "" },
+    method: "POST", headers: { "X-Aftereffects-Clip-Importer": "" },
   });
   await click(byId("export"));
   await vi.waitFor(() => expect(statusText()).toContain("Export downloaded"));
-  expect(download.mock.instances[0].download).toBe("Sample - Clip Bridge.zip");
+  expect(download.mock.instances[0].download).toBe("Sample - After Effects Clip Importer.zip");
   expect(screen.queryByText("Import notes")).toBeNull();
   await click(screen.getByRole("button", { name: "Dismiss notification" }));
   expect(byId("status").hidden).toBe(true);

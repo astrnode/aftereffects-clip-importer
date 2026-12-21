@@ -10,7 +10,7 @@ After Effects Clip Importer opens Clip Studio Paint `.clip` files in a desktop w
 ## Import into After Effects
 
 1. Open an After Effects project. On macOS, go to **After Effects → Settings → Scripting & Expressions**. On Windows, use **Edit → Preferences → Scripting & Expressions**. Enable **Allow Scripts to Write Files and Access Network** so the launcher can exchange local files with the app. [Adobe scripting settings](https://helpx.adobe.com/after-effects/desktop/automate-in-after-effects/automate-animation/scripts.html)
-2. Choose **File → Scripts → Run Script File…** and select the After Effects launcher. If prompted for the app, select `After Effects Clip Importer.app` on macOS or `clip-bridge.exe` on Windows. [Clip Bridge.jsx](aftereffects/Clip%20Bridge.jsx)
+2. Choose **File → Scripts → Run Script File…** and select the After Effects launcher. If prompted for the app, select `After Effects Clip Importer.app` on macOS or `aftereffects-clip-importer.exe` on Windows. [After Effects Clip Importer.jsx](aftereffects/After%20Effects%20Clip%20Importer.jsx)
 3. Drop a `.clip` file into the app or click **Open .clip**. Use **Full canvas** or **Output crop** to preview the drawing area. When a timeline has a supported 2D camera, the app defaults to **Camera guide**, which dims the area outside the moving frame. **Fixed crop preview** shows the static output bounds when available.
 4. Click **Import as Comp** and choose where to save the footage package. After Effects creates the composition in the project that launched the importer. Keep the footage package with your project.
 
@@ -22,7 +22,7 @@ For a timeline with one visible 2D camera, the cut uses the camera’s output di
 
 ### Permission errors
 
-- If macOS reports **Operation not permitted** when launching from After Effects, use the launcher bundled with the app and replace any older copy in the After Effects Scripts folder. The launcher uses `~/Library/Application Support/Clip Bridge` for the local handoff.
+- If macOS reports **Operation not permitted** when launching from After Effects, use the launcher bundled with the app and replace any older copy in the After Effects Scripts folder. The launcher uses `~/Library/Application Support/After Effects Clip Importer` for the local handoff.
 - If the app cannot open the `.clip` file or write the footage package, choose a location your account can access. On macOS, you can also check the app’s permissions under **System Settings → Privacy & Security → Files & Folders**. The current build appears there as **After Effects Clip Importer**.
 
 ## Build the desktop app
@@ -63,11 +63,11 @@ On Linux, build Debian and AppImage packages with:
 npm exec --yes --package @tauri-apps/cli@2.12.6 -- tauri build --bundles deb,appimage
 ```
 
-The bundles include the launcher under `After Effects/Clip Bridge.jsx` in the app resources. Tauri builds the frontend automatically. For a direct Cargo development build, run `npm run build:web` before `cargo build --locked -p clip-bridge`.
+The bundles include the launcher under `After Effects/After Effects Clip Importer.jsx` in the app resources. Tauri builds the frontend automatically. For a direct Cargo development build, run `npm run build:web` before `cargo build --locked -p aftereffects-clip-importer`.
 
 The viewer uses the published AstrUI library. The importer-specific workspace components live in `clipbridge/web/workspace-components.jsx`.
 
-For local testing on macOS, build an app bundle using `npm exec --yes --package @tauri-apps/cli@2.12.6 -- tauri build --debug --bundles app`, then run `aftereffects/Clip Bridge.jsx` from the source checkout in After Effects. The launcher locates the local app bundle, including debug builds. You can also run the launcher bundled with the app to target that specific build.
+For local testing on macOS, build an app bundle using `npm exec --yes --package @tauri-apps/cli@2.12.6 -- tauri build --debug --bundles app`, then run `aftereffects/After Effects Clip Importer.jsx` from the source checkout in After Effects. The launcher locates the local app bundle, including debug builds. You can also run the launcher bundled with the app to target that specific build.
 
 ## Renderer verification
 

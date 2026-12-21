@@ -166,7 +166,7 @@ class ViewerIntegrationTests(unittest.TestCase):
             self.server.document.container.close()
 
     def request(self, method, path, body=None, **headers):
-        request_headers = {"X-Clip-Bridge": self.server.token, **headers}
+        request_headers = {"X-Aftereffects-Clip-Importer": self.server.token, **headers}
         with contextlib.closing(HTTPConnection("127.0.0.1", self.server.server_port, timeout=4)) as conn:
             conn.request(method, path, body, request_headers)
             response = conn.getresponse()
@@ -209,7 +209,7 @@ class ViewerIntegrationTests(unittest.TestCase):
 
     def test_invalid_requests_have_clear_errors_and_leave_no_partial_upload(self):
         self.assertEqual(self.request("GET", "/api/document", Host="example.invalid")[0], 403)
-        self.assertEqual(self.request("GET", "/api/document", **{"X-Clip-Bridge": "unrelated"})[0], 403)
+        self.assertEqual(self.request("GET", "/api/document", **{"X-Aftereffects-Clip-Importer": "unrelated"})[0], 403)
         self.assertEqual(self.request("POST", "/api/open", b"")[0], 400)
         self.assertEqual(self.request("POST", "/api/open", b"data", **{"X-Clip-Name": "wrong.png"})[0], 400)
         self.assertEqual(self.request("POST", "/api/open", b"not a CLIP document")[0], 400)

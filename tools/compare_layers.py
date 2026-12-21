@@ -1,4 +1,4 @@
-"""Compare native Clip Studio PNG exports and Clip Bridge PNGs as decoded RGBA8."""
+"""Compare native Clip Studio PNG exports and After Effects Clip Importer PNGs as decoded RGBA8."""
 
 import argparse
 import json
@@ -186,7 +186,7 @@ def compare(reference, candidate, unmatched):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path, help="CSP cel-export directory or comparison manifest")
-    parser.add_argument("candidate", type=Path, help="Clip Bridge package directory or manifest")
+    parser.add_argument("candidate", type=Path, help="After Effects Clip Importer package directory or manifest")
     parser.add_argument("--track", action="append", default=[], help="Compare only this track or top-level folder")
     parser.add_argument("--json", type=Path, help="Write machine-readable results to this path")
     args = parser.parse_args()
