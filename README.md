@@ -17,7 +17,7 @@
 
 After Effects Clip Importer opens Clip Studio Paint `.clip` files in a desktop window. Preview the timeline and import the original cel exposures as editable After Effects layers.
 
-<img width="1280" height="858" alt="Demonstration of After Effects Clip Importer" src="https://github.com/user-attachments/assets/0d983c17-88dd-412b-b56d-b5c1213df269" />
+![Demonstration of After Effects Clip Importer](docs/demo.webp)
 
 ## Installation
 
