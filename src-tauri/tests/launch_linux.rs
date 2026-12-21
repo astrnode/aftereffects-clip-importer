@@ -74,7 +74,7 @@ fn close_windows(app: &mut Child, count: usize) -> Result<ExitStatus> {
                 "--pid",
                 &process,
                 "--name",
-                "^Clip Bridge$",
+                "^After Effects Clip Importer$",
             ])
             .output()?;
         let windows: Vec<_> = String::from_utf8(windows.stdout)?

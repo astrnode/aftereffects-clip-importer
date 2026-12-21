@@ -1,0 +1,54 @@
+.workspace-panel {
+  min-width: 0;
+  border: 1px solid var(--color-surface-border);
+  border-radius: 6px;
+  background: var(--color-surface-default);
+  color: var(--color-surface-text);
+}
+
+.workspace-disclosure {
+  border: 1px solid var(--color-surface-border);
+  border-radius: 4px;
+  background: var(--color-surface-default);
+  color: var(--color-surface-text);
+  font-size: .875rem;
+}
+.workspace-disclosure > summary {
+  cursor: pointer;
+  border-radius: 4px;
+  padding: 8px 12px;
+  font-weight: 500;
+}
+.workspace-disclosure > summary:hover { background: var(--color-surface-alt); }
+.workspace-disclosure > summary:focus-visible { outline: 2px solid var(--color-accent); }
+.workspace-disclosure > div { border-top: 1px solid var(--color-surface-border); padding: 12px; }
+
+.transparency-preview {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+  overflow: hidden;
+  background-color: var(--color-surface-alt);
+  background-image: repeating-conic-gradient(var(--color-surface-active) 0% 25%, transparent 0% 50%);
+  background-size: 20px 20px;
+}
+.transparency-preview-image {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: inherit;
+  object-fit: contain;
+}
+.transparency-preview-overlay { position: absolute; inset: 0; pointer-events: none; }
+
+.timeline-track {
+  position: relative;
+  height: 32px;
+  min-width: 0;
+  border-radius: 4px;
+  background-color: var(--color-surface-alt);
+  background-image: repeating-linear-gradient(90deg, transparent 0%, transparent calc(10% - 1px), var(--color-surface-border) calc(10% - 1px), var(--color-surface-border) 10%);
+}
+.timeline-segment { position: absolute; top: 4px; bottom: 4px; min-width: 0; overflow: hidden; padding-inline: 4px; }
+.timeline-segment > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

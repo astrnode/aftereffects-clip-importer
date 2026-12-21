@@ -173,7 +173,12 @@ class ViewerIntegrationTests(unittest.TestCase):
             return response.status, response.read()
 
     def test_serves_local_assets_and_the_open_preview_export_round_trip(self):
-        self.assertIn(b"Clip Bridge", self.request("GET", "/")[1])
+        self.assertIn(b"After Effects Clip Importer", self.request("GET", "/")[1])
+        for asset in ("/viewer.js", "/index.css", "/icon.png"):
+            with self.subTest(asset=asset):
+                status, content = self.request("GET", asset)
+                self.assertEqual(status, 200)
+                self.assertTrue(content)
         self.assertEqual(self.request("GET", "/api/document"), (200, b"null"))
         self.assertEqual(self.request("GET", "/api/frame")[0], 404)
         source = FIXTURE.read_bytes()
@@ -216,3 +221,8 @@ class ViewerIntegrationTests(unittest.TestCase):
             viewer.serve()
         self.assertIn("http://127.0.0.1:", log.getvalue())
         self.assertTrue(launch.call_args.args[0].startswith("http://127.0.0.1:"))
+
+    def test_serve_reports_missing_frontend_build(self):
+        with patch.object(viewer, "ASSETS", self.root):
+            with self.assertRaisesRegex(ValueError, "npm run build:web"):
+                viewer.serve(no_browser=True)

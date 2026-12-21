@@ -1,70 +1,13 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Clip Bridge</title>
-  <link rel="stylesheet" href="/style.css">
-  <script defer src="/viewer.js"></script>
+  <title>After Effects Clip Importer</title>
+  <link rel="icon" type="image/png" href="../../src-tauri/icons/icon.png">
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>Clip Bridge</div>
-    <div class="file-info" hidden>
-      <strong id="document-name"></strong><span id="document-specs"></span>
-      <span id="import-target" hidden></span>
-    </div>
-    <div class="actions">
-      <button id="open" class="secondary">Open .clip</button>
-      <button id="export" class="primary" disabled>Export for After Effects</button>
-    </div>
-    <input id="file" type="file" accept=".clip" hidden>
-  </header>
-
-  <main>
-    <section id="drop" class="drop-area" aria-labelledby="drop-title">
-      <div class="drop-icon" aria-hidden="true"><span></span><span></span><span></span></div>
-      <h1 id="drop-title">Drop a .clip file</h1>
-      <p>Preview the animation and export its drawings and timing.</p>
-      <button id="browse" class="primary">Choose file</button>
-    </section>
-
-    <section id="workspace" hidden>
-      <div class="monitor">
-        <div class="monitor-bar">
-          <label>Timeline <select id="timeline"></select></label>
-          <label>View <select id="viewport"><option value="0">Full canvas</option><option value="1">Output crop</option></select></label>
-        </div>
-        <div class="preview-area">
-          <div class="checker">
-            <img id="picture" alt="CLIP animation frame">
-            <canvas id="camera-guide" aria-hidden="true" hidden></canvas>
-          </div>
-        </div>
-        <div class="transport">
-          <button id="play" class="secondary" aria-label="Play animation">▶</button>
-          <input id="scrub" aria-label="Timeline playhead" type="range">
-          <output id="frame-label"></output>
-        </div>
-      </div>
-
-      <aside class="inspector" aria-labelledby="drawings-title">
-        <h2 id="drawings-title">Drawings</h2>
-        <label>Folder <select id="folder"></select></label>
-        <div id="drawings"></div>
-        <button id="back-to-frame" class="secondary" hidden>Back to frame</button>
-        <details id="warnings" hidden><summary>Import notes</summary><ul></ul></details>
-      </aside>
-
-      <section class="timeline-panel" aria-labelledby="exposures-title">
-        <div class="timeline-header">
-          <h2 id="exposures-title">Exposures</h2>
-          <label><input type="checkbox" id="hidden-tracks"> Show hidden folders</label>
-        </div>
-        <div id="tracks"></div>
-      </section>
-    </section>
-    <p id="status" class="status" role="status" aria-live="polite" hidden></p>
-  </main>
+  <div id="app"></div>
+  <script type="module" src="/viewer.js"></script>
 </body>
 </html>

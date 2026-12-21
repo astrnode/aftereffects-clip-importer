@@ -12,3 +12,5 @@ out/
 
 /.coverage
 /coverage/
+/clipbridge/web-dist/
+/src-tauri/gen/
