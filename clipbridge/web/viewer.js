@@ -12,7 +12,6 @@ const token = window.location.hash.slice(1);
 const desktop = window.__TAURI__;
 let afterEffectsProject = null;
 let clip = null;
-let selectedCel = null;
 let pictureURL = null;
 let pictureOutline = null;
 let latest = 0;
@@ -24,23 +23,20 @@ let raf = null;
 let currentFrame = 0;
 let view = "0";
 let views = [];
-let folders = [];
-let folderId = "";
 let hiddenTracks = false;
-let warnings = [];
 let dragging = false;
 let notice = { text: "", error: false };
 
 function render() {
   root.render(React.createElement(Viewer, {
     clip, busy, project: afterEffectsProject, dragging, message: notice,
-    view, views, folders, folderId, frame: currentFrame, selectedCel,
-    hiddenTracks, warnings, playing: raf !== null, previewURL: pictureURL,
-    camera: Boolean(pictureOutline && !selectedCel && view === "camera"),
+    view, views, frame: currentFrame,
+    hiddenTracks, playing: raf !== null, previewURL: pictureURL,
+    camera: Boolean(pictureOutline && view === "camera"),
     actions: {
       chooseFile, load, dropFiles, rejectFiles, selectTimeline, selectView,
-      selectFolder, selectCel, seek, playback, scrub: scrubFrame, drawCameraGuide,
-      showHiddenTracks, chooseTrack, selectExposure, exportAnimation,
+      playback, scrub: scrubFrame, drawCameraGuide,
+      showHiddenTracks, exportAnimation,
       dismissMessage: () => message(""),
     },
   }));
@@ -99,7 +95,6 @@ function option(value, label, isDisabled = false) {
 function openDocument(data, preserveView = false) {
   const hadCamera = Boolean(clip?.cameraSize);
   clip = data;
-  selectedCel = null;
   pictureOutline = null;
   const hasCamera = Boolean(desktop && clip.cameraSize);
   const previousView = view;
@@ -108,32 +103,7 @@ function openDocument(data, preserveView = false) {
   const previousAvailable = views.some(option => option.value === previousView && !option.isDisabled);
   if (hasCamera && (!preserveView || !hadCamera || !previousAvailable)) view = "camera";
   else view = previousAvailable ? previousView : "0";
-  folders = clip.tracks.filter(t => t.cels.length && (t.kind === "animation" || clip.timelines.length === 0));
-  folderId = String((folders.find(t => t.visible && t.exposures.length) || folders[0])?.id ?? "");
-  warnings = clip.warnings;
   seek(clip.current);
-}
-
-function selectCel(cel) {
-  pause();
-  selectedCel = cel;
-  refresh();
-}
-
-function selectFolder(id) {
-  folderId = id;
-  seek(currentFrame);
-}
-
-function chooseTrack(id) {
-  folderId = String(id);
-  render();
-}
-
-function selectExposure(id, frame) {
-  pause();
-  folderId = String(id);
-  seek(frame);
 }
 
 function showHiddenTracks(checked) {
@@ -147,7 +117,6 @@ function selectView(value) {
 }
 
 function seek(frame) {
-  selectedCel = null;
   currentFrame = Number(frame);
   refresh();
 }
@@ -167,7 +136,7 @@ function drawCameraGuide(event) {
   const picture = event.currentTarget;
   const cameraGuide = byId("camera-guide");
   const {naturalWidth: width, naturalHeight: height} = picture;
-  if (!pictureOutline || !width || !height || selectedCel || view !== "camera") {
+  if (!pictureOutline || !width || !height || view !== "camera") {
     cameraGuide.hidden = true;
     return;
   }
@@ -198,9 +167,8 @@ async function drawPreview() {
   const renderId = latest;
   const previewClip = clip;
   const frame = currentFrame;
-  const cel = selectedCel?.id ?? null;
   const previewView = view;
-  const guide = previewView === "camera" && cel === null;
+  const guide = previewView === "camera";
   try {
     let png;
     let outline = null;
@@ -208,13 +176,12 @@ async function drawPreview() {
       const view = guide ? "camera" : previewView === "1" ? "crop" : "canvas";
       let bytes;
       [bytes, outline] = await Promise.all([
-        desktop.core.invoke("render_preview", {frame, cel, view}),
+        desktop.core.invoke("render_preview", {frame, cel: null, view}),
         guide ? desktop.core.invoke("camera_outline", {frame}) : null
       ]);
       png = new Blob([bytes], {type: "image/png"});
     } else {
-      const path = cel === null ? "/api/frame?frame=" + frame : "/api/cel?id=" + cel;
-      png = await (await request(path + "&crop=" + previewView)).blob();
+      png = await (await request("/api/frame?frame=" + frame + "&crop=" + previewView)).blob();
     }
     if (previewClip !== clip || previewView !== view || (renderId !== latest && raf === null)) return;
     const url = URL.createObjectURL(png);
@@ -240,7 +207,7 @@ function advance(now) {
   if (playStart === null) playStart = now;
   const length = clip.end - clip.start;
   const next = clip.start + (startFrame - clip.start + Math.floor((now - playStart) * clip.fps / 1000)) % length;
-  if (next !== currentFrame || selectedCel) seek(next);
+  if (next !== currentFrame) seek(next);
   raf = requestAnimationFrame(advance);
 }
 
@@ -331,7 +298,6 @@ async function exportAnimation() {
         message("");
         return;
       }
-      warnings = receipt.warnings;
       if (receipt.sentToAfterEffects) {
         message(`Sent ${receipt.count} drawings to ${afterEffectsProject}.`);
         afterEffectsProject = null;
@@ -350,8 +316,6 @@ async function exportAnimation() {
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
     message("Export downloaded. Unzip it and run Import into After Effects.jsx in After Effects.");
-    const metadata = await (await request("/api/document")).json();
-    warnings = metadata.warnings;
   } catch (error) {
     message(error?.message ?? String(error), true);
   } finally {

@@ -3,15 +3,12 @@ import { AppBar } from "@astrnode/astrui/AppBar";
 import { AppLogo } from "@astrnode/astrui/AppLogo";
 import { Button } from "@astrnode/astrui/Button";
 import { Checkbox } from "@astrnode/astrui/Checkbox";
-import { Disclosure } from "@astrnode/astrui/Disclosure";
 import { Divider } from "@astrnode/astrui/Divider";
 import { FileDropzone } from "@astrnode/astrui/FileDropzone";
 import { Notification } from "@astrnode/astrui/Notification";
-import { Panel } from "@astrnode/astrui/Panel";
 import { Select } from "@astrnode/astrui/Select";
 import { Slider } from "@astrnode/astrui/Slider";
-import { TimelineTrack } from "@astrnode/astrui/TimelineTrack";
-import { TransparencyPreview } from "@astrnode/astrui/TransparencyPreview";
+import { Panel, TimelineTrack, TransparencyPreview } from "./workspace-components.jsx";
 import logo from "../../src-tauri/icons/icon.png";
 
 function Choice({ id, label, options, value, disabled, onChange }) {
@@ -32,17 +29,16 @@ function Choice({ id, label, options, value, disabled, onChange }) {
 }
 
 export function Viewer({
-  clip, busy, project, dragging, message, view, views, folders, folderId, frame,
-  selectedCel, hiddenTracks, warnings, playing, previewURL, camera, actions,
+  clip, busy, project, dragging, message, view, views, frame,
+  hiddenTracks, playing, previewURL, camera, actions,
 }) {
   const options = items => items.map(item => ({ value: String(item.id), label: item.name }));
   const timelines = clip?.timelines.length ? clip.timelines : [{ id: clip?.timelineId, name: clip?.timeline }];
-  const selectedTrack = folders.find(track => String(track.id) === folderId);
   return (
     <>
       <AppBar
         className="topbar"
-        brand={<><AppLogo src={logo} alt="" /><strong>Clip Bridge</strong></>}
+        brand={<><AppLogo src={logo} alt="" /><strong>After Effects Clip Importer</strong></>}
         actions={
           <div className="actions">
             <Button id="open" variant="outlined" disabled={busy} onClick={actions.chooseFile}>Open .clip</Button>
@@ -67,7 +63,7 @@ export function Viewer({
         actions.load(event.currentTarget.files[0]);
         event.currentTarget.value = "";
       }} />
-      <main>
+      <main className="astrui-scrollbar">
         {!clip ? (
           <section id="drop" aria-label="Open a Clip Studio Paint file">
             <FileDropzone
@@ -94,7 +90,7 @@ export function Viewer({
                 <TransparencyPreview
                   src={previewURL || ""}
                   alt="CLIP animation frame"
-                  style={{ maxHeight: "min(54vh, 660px)" }}
+                  className="preview-image"
                   imageProps={{ id: "picture", onLoad: actions.drawCameraGuide }}
                   overlay={<canvas id="camera-guide" aria-hidden="true" hidden={!camera} />}
                 />
@@ -104,39 +100,6 @@ export function Viewer({
                   </div>
                 )}
               </div>
-              <Divider />
-              <div className="transport">
-                <Button id="play" size="icon" variant="outlined" aria-label={playing ? "Pause animation" : "Play animation"} onClick={actions.playback}>
-                  {playing ? "Ⅱ" : "▶︎"}
-                </Button>
-                <div className="scrubber">
-                  <Slider id="scrub" aria-label="Timeline playhead" min={clip.start} max={clip.end - 1} value={frame} onChange={event => actions.scrub(Number(event.currentTarget.value))} />
-                </div>
-                <output id="frame-label">{selectedCel ? "Drawing " + selectedCel.name : `Frame ${frame} / ${clip.end - 1}`}</output>
-              </div>
-            </Panel>
-
-            <Panel className="inspector" aria-labelledby="drawings-title">
-              <h2 id="drawings-title">Drawings</h2>
-              <Choice id="folder" label="Folder" options={options(folders)} value={folderId} disabled={!folders.length} onChange={actions.selectFolder} />
-              <div id="drawings">
-                {(selectedTrack?.cels || []).map(cel => (
-                  <Button
-                    key={cel.id}
-                    size="sm"
-                    color={selectedCel?.id === cel.id ? "accent" : "primary"}
-                    aria-pressed={selectedCel?.id === cel.id}
-                    title={selectedTrack.name + " · " + cel.name}
-                    onClick={() => actions.selectCel(cel)}
-                  >
-                    <span className="drawing-name">{cel.name}</span>
-                  </Button>
-                ))}
-              </div>
-              {selectedCel && <Button id="back-to-frame" variant="outlined" onClick={() => actions.seek(frame)}>Back to frame</Button>}
-              <Disclosure id="warnings" label="Import notes" hidden={!warnings.length}>
-                <ul>{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>
-              </Disclosure>
             </Panel>
 
             <Panel className="timeline-panel" aria-labelledby="exposures-title">
@@ -145,12 +108,10 @@ export function Viewer({
                 <Checkbox id="hidden-tracks" size="small" checked={hiddenTracks} label="Show hidden folders" onChange={(_, checked) => actions.showHiddenTracks(checked)} />
               </div>
               <Divider />
-              <div id="tracks">
+              <div id="tracks" className="astrui-scrollbar">
                 {clip.tracks.filter(track => track.kind === "animation" && (track.visible || hiddenTracks)).map(track => (
                   <div key={track.id} className="track">
-                    <Button variant="outlined" color={track.visible ? "primary" : "muted"} disabled={!track.cels.length} onClick={() => actions.chooseTrack(track.id)}>
-                      <span className="track-name">{track.name}</span>
-                    </Button>
+                    <span className={track.visible ? "track-name" : "track-name track-name-hidden"} title={track.name}>{track.name}</span>
                     <TimelineTrack
                       aria-label={track.name + " exposures"}
                       start={clip.start}
@@ -163,10 +124,10 @@ export function Viewer({
                           end: exposure.end,
                           label: cel.name,
                           description: `${track.name} ${cel.name} · frames ${exposure.start}–${exposure.end - 1} · ${exposure.end - exposure.start} frames`,
-                          active: !selectedCel && frame >= exposure.start && frame < exposure.end,
+                          active: frame >= exposure.start && frame < exposure.end,
                         };
                       })}
-                      onSegmentClick={segment => actions.selectExposure(track.id, segment.start)}
+                      onSegmentClick={segment => actions.scrub(segment.start)}
                     />
                   </div>
                 ))}
@@ -174,10 +135,23 @@ export function Viewer({
             </Panel>
           </section>
         )}
+      </main>
+      <footer className="bottom-bar" hidden={!clip && !message.text}>
         <div id="status" hidden={!message.text}>
           {message.text && <Notification title={message.text} urgent={message.error} onDismiss={actions.dismissMessage} />}
         </div>
-      </main>
+        {clip && (
+          <div className="transport">
+            <Button id="play" size="icon" variant="outlined" aria-label={playing ? "Pause animation" : "Play animation"} onClick={actions.playback}>
+              {playing ? "Ⅱ" : "▶︎"}
+            </Button>
+            <div className="scrubber">
+              <Slider id="scrub" aria-label="Timeline playhead" min={clip.start} max={clip.end - 1} value={frame} onChange={event => actions.scrub(Number(event.currentTarget.value))} />
+            </div>
+            <output id="frame-label">{`Frame ${frame} / ${clip.end - 1}`}</output>
+          </div>
+        )}
+      </footer>
     </>
   );
 }

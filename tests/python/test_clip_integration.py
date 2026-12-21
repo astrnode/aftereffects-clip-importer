@@ -173,7 +173,7 @@ class ViewerIntegrationTests(unittest.TestCase):
             return response.status, response.read()
 
     def test_serves_local_assets_and_the_open_preview_export_round_trip(self):
-        self.assertIn(b"Clip Bridge", self.request("GET", "/")[1])
+        self.assertIn(b"After Effects Clip Importer", self.request("GET", "/")[1])
         for asset in ("/viewer.js", "/index.css", "/icon.png"):
             with self.subTest(asset=asset):
                 status, content = self.request("GET", asset)

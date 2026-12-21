@@ -107,30 +107,23 @@ afterEach(async () => {
 });
 
 describe("desktop viewer", () => {
-  it("opens a CLIP, shows exposures and warnings, and previews a selected drawing", async () => {
+  it("opens a CLIP, shows exposures, and seeks to a selected exposure", async () => {
     const { invoke } = await startDesktop();
     await click(dropButton());
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("open_clip", { path: "/fixtures/Sample.clip" }));
     await vi.waitFor(() => expect(byId("picture").src).toBe("blob:preview-1"));
     expect(byId("document-name").textContent).toBe("Sample");
-    expect(byId("warnings").textContent).toContain("Approximate vector brush");
+    expect(screen.getByText("After Effects Clip Importer")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Drawings" })).toBeNull();
+    expect(byId("play").closest("footer")).toBeTruthy();
+    expect(screen.queryByText("Import notes")).toBeNull();
     expect(activeExposure().textContent).toBe("01");
 
     await click(byId("hidden-tracks"));
-    const hiddenTrack = tracks()[1].querySelector("button");
-    expect(hiddenTrack.textContent).toBe("B");
-    await click(hiddenTrack);
-    expect(selected("folder")).toBe("20");
-    await change("folder", "A");
-    expect(selected("folder")).toBe("10");
-    await click(hiddenTrack);
-    await click(tracks()[0].querySelector("button"));
-    await click(byId("drawings").querySelectorAll("button")[1]);
-    expect(byId("frame-label").textContent).toBe("Drawing 02");
-    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("render_preview", { frame: 2, cel: 102, view: "canvas" }));
-
-    await click(byId("back-to-frame"));
-    expect(byId("frame-label").textContent).toBe("Frame 2 / 6");
+    expect(tracks()[1].querySelector(".track-name").textContent).toBe("B");
+    await click(tracks()[1].querySelector('[aria-label="B exposures"] button'));
+    expect(byId("frame-label").textContent).toBe("Frame 1 / 6");
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("render_preview", { frame: 1, cel: null, view: "canvas" }));
     await click(exposure().querySelectorAll("button")[1]);
     expect(byId("frame-label").textContent).toBe("Frame 4 / 6");
     expect(activeExposure().textContent).toBe("02");
@@ -314,7 +307,7 @@ it("uses the browser file picker, handles drag feedback, and downloads the expor
   const fetch = vi.fn(async path => {
     switch (path) {
       case "/api/document":
-        return { ok: true, json: async () => opened ? clip({ warnings: ["Export warning"] }) : null };
+        return { ok: true, json: async () => null };
       case "/api/open":
         if (!opened) {
           opened = true;
@@ -353,9 +346,9 @@ it("uses the browser file picker, handles drag feedback, and downloads the expor
     method: "POST", headers: { "X-Clip-Bridge": "" },
   });
   await click(byId("export"));
-  await vi.waitFor(() => expect(byId("warnings").textContent).toContain("Export warning"));
+  await vi.waitFor(() => expect(statusText()).toContain("Export downloaded"));
   expect(download.mock.instances[0].download).toBe("Sample - Clip Bridge.zip");
-  expect(statusText()).toContain("Export downloaded");
+  expect(screen.queryByText("Import notes")).toBeNull();
   await click(screen.getByRole("button", { name: "Dismiss notification" }));
   expect(byId("status").hidden).toBe(true);
 });

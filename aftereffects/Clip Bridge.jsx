@@ -188,34 +188,46 @@
 
     function locateApp() {
         var candidates = [];
+        var productName = "After Effects Clip Importer";
+        var checkout = new File($.fileName).parent.parent;
+        var binary = windows ? "clip-bridge.exe" : "clip-bridge";
+        if (!windows) {
+            // The launcher in an app bundle should open that exact build.
+            var contents = checkout.parent;
+            if (checkout.name === "Resources" && contents && contents.name === "Contents" && contents.parent) {
+                candidates.push(contents.parent.fsName);
+            }
+            // Prefer local app bundles when running the launcher from a checkout.
+            candidates.push(checkout.fsName + "/target/release/bundle/macos/" + productName + ".app");
+            candidates.push(checkout.fsName + "/target/debug/bundle/macos/" + productName + ".app");
+        }
+        candidates.push(checkout.fsName + "/target/release/" + binary, checkout.fsName + "/target/debug/" + binary);
+        candidates.push(checkout.fsName + "/src-tauri/target/release/" + binary,
+            checkout.fsName + "/src-tauri/target/debug/" + binary);
         if (app.settings.haveSetting(section, settingsKey)) {
             candidates.push(app.settings.getSetting(section, settingsKey));
         }
         if (windows) {
             var installs = [$.getenv("LOCALAPPDATA"), $.getenv("ProgramFiles")];
             for (var i = 0; i < installs.length; i++) {
-                if (installs[i]) { candidates.push(installs[i] + "/Clip Bridge/clip-bridge.exe"); }
+                if (installs[i]) {
+                    candidates.push(installs[i] + "/" + productName + "/clip-bridge.exe");
+                    candidates.push(installs[i] + "/Clip Bridge/clip-bridge.exe");
+                }
             }
         } else {
+            candidates.push("/Applications/" + productName + ".app", "~/Applications/" + productName + ".app");
             candidates.push("/Applications/Clip Bridge.app", "~/Applications/Clip Bridge.app");
         }
-        var checkout = new File($.fileName).parent.parent.fsName;
-        var binary = windows ? "clip-bridge.exe" : "clip-bridge";
-        if (!windows) {
-            candidates.push(checkout + "/target/release/bundle/macos/Clip Bridge.app");
-        }
-        candidates.push(checkout + "/target/release/" + binary, checkout + "/target/debug/" + binary);
-        candidates.push(checkout + "/src-tauri/target/release/" + binary,
-            checkout + "/src-tauri/target/debug/" + binary);
         for (var j = 0; j < candidates.length; j++) {
             var installed = resolveApp(candidates[j]);
             if (installed) { return installed; }
         }
 
-        var picked = File.openDialog(windows ? "Locate clip-bridge.exe" : "Locate Clip Bridge.app");
+        var picked = File.openDialog(windows ? "Locate clip-bridge.exe" : "Locate " + productName + ".app");
         if (!picked) { return null; }
         var selection = resolveApp(picked.fsName);
-        if (!selection) { throw new Error("Select the built Clip Bridge application."); }
+        if (!selection) { throw new Error("Select the built " + productName + " application."); }
         return selection;
     }
 

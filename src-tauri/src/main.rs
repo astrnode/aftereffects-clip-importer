@@ -19,7 +19,7 @@ use tauri::{AppHandle, Emitter, State, WebviewWindow, WindowEvent, ipc::Response
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 #[cfg(target_os = "macos")]
-const FOLDER_ACCESS_HELP: &str = " If macOS blocked a protected folder, allow access for Clip Bridge in System Settings > Privacy & Security > Files & Folders.";
+const FOLDER_ACCESS_HELP: &str = " If macOS blocked a protected folder, allow access for After Effects Clip Importer in System Settings > Privacy & Security > Files & Folders.";
 #[cfg(not(target_os = "macos"))]
 const FOLDER_ACCESS_HELP: &str = "";
 
@@ -383,7 +383,7 @@ fn export_to(
                 handoff_error = Some(message(explain_permission(
                     error,
                     format!(
-                        "Clip Bridge saved the package. Access to the After Effects response was denied. \
+                        "After Effects Clip Importer saved the package. Access to the After Effects response was denied. \
                         Check that your account can write in the folder containing {} before starting a new import.",
                         handoff.request.result.display()
                     ),
@@ -437,7 +437,7 @@ fn main() {
     };
     let handoff = desktop.handoff.clone();
     let app = build_app(tauri::Builder::default(), desktop, startup_error)
-        .expect("Build the Clip Bridge desktop app");
+        .expect("Build the After Effects Clip Importer desktop app");
     app.run(move |_, event| finish_app(&handoff, event));
 }
 
@@ -453,7 +453,7 @@ fn build_app(
             if let Some(error) = startup_error {
                 app.dialog()
                     .message(error)
-                    .title("Clip Bridge")
+                    .title("After Effects Clip Importer")
                     .kind(MessageDialogKind::Error)
                     .show(|_| {});
             }

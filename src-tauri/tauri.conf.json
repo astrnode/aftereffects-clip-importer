@@ -1,11 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Clip Bridge",
-  "version": "0.1.0",
+  "productName": "After Effects Clip Importer",
+  "version": "0.0.1",
   "identifier": "com.clipbridge.desktop",
   "build": {
     "beforeBuildCommand": "npm run build:web",
-    "beforeDevCommand": { "script": "npm run build:web", "wait": true },
+    "beforeDevCommand": "npm run dev:web",
+    "devUrl": "http://127.0.0.1:1420",
     "frontendDist": "../clipbridge/web-dist"
   },
   "app": {
@@ -13,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Clip Bridge",
+        "title": "After Effects Clip Importer",
         "width": 1160,
         "height": 820,
         "minWidth": 620,
@@ -35,7 +36,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["app", "dmg", "nsis"],
+    "targets": ["app", "dmg", "nsis", "deb", "appimage"],
     "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
     "resources": { "../aftereffects/Clip Bridge.jsx": "After Effects/Clip Bridge.jsx" },
     "windows": { "webviewInstallMode": { "type": "offlineInstaller" } }

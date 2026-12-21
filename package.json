@@ -3,19 +3,22 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "dev": "npm exec --yes --package @tauri-apps/cli@2.12.6 -- tauri dev",
+    "dev:web": "vite",
     "build:web": "vite build",
     "test:web": "vitest run",
     "coverage:web": "vitest run --coverage"
   },
   "devDependencies": {
     "@testing-library/react": "^16.3.3",
+    "@vitejs/plugin-react": "6.1.0",
     "@vitest/coverage-v8": "5.1.2",
     "jsdom": "31.3.0",
     "vite": "^8.4.4",
     "vitest": "5.1.2"
   },
   "dependencies": {
-    "@astrnode/astrui": "file:vendor/astrnode-astrui-0.1.3-aci1-preview.tgz",
+    "@astrnode/astrui": "0.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   }
