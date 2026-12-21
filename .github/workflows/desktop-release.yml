@@ -1,0 +1,195 @@
+name: Desktop release
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify release PR source
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: python3 scripts/check_release_source.py
+      - name: Verify merged release source
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git rev-parse --verify HEAD^2
+          prs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --paginate --slurp)
+          source=$(jq -er --arg sha "$GITHUB_SHA" '
+            [ .[][] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha) ]
+            | if length == 1 then .[0] | [.head.ref, .head.repo.full_name] | @tsv
+              else error("Expected one merged release PR for this commit") end
+          ' <<< "$prs")
+          IFS=$'\t' read -r HEAD_REF HEAD_REPOSITORY <<< "$source"
+          export HEAD_REF HEAD_REPOSITORY
+          export BASE_SHA=$(git rev-parse HEAD^1)
+          python3 scripts/check_release_source.py
+      - name: Read validated app version
+        id: version
+        run: echo "version=$(jq -r .version src-tauri/tauri.conf.json)" >> "$GITHUB_OUTPUT"
+
+  package:
+    name: Package (${{ matrix.target }})
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            rust-targets: x86_64-pc-windows-msvc
+            bundles: nsis
+            assets: target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          - runner: macos-15
+            target: universal-apple-darwin
+            rust-targets: aarch64-apple-darwin x86_64-apple-darwin
+            bundles: dmg
+            assets: target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            rust-targets: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+            assets: |
+              target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb
+              target/x86_64-unknown-linux-gnu/release/bundle/appimage/*.AppImage
+    runs-on: ${{ matrix.runner }}
+    env:
+      RUSTUP_TOOLCHAIN: "1.99.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Install Linux packaging dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            build-essential pkg-config libdbus-1-dev libwebkit2gtk-4.1-dev \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
+            patchelf file curl wget xdg-utils libfuse2
+      - name: Install Rust toolchain and targets
+        shell: bash
+        env:
+          RUST_TARGETS: ${{ matrix.rust-targets }}
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add --toolchain "$RUSTUP_TOOLCHAIN" $RUST_TARGETS
+      - name: Set macOS ad-hoc signing identity
+        if: runner.os == 'macOS'
+        run: echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
+      - run: npm ci --ignore-scripts
+      - name: Build desktop installers
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          BUNDLES: ${{ matrix.bundles }}
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: npm exec --yes --package @tauri-apps/cli@2.12.6 -- tauri build --ci --target "$TARGET" --bundles "$BUNDLES" -- --locked
+      - name: Collect installers
+        shell: bash
+        env:
+          ASSET_PATHS: ${{ matrix.assets }}
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          mkdir -p release-assets
+          shopt -s nullglob
+          while IFS= read -r pattern; do
+            if [[ -z "$pattern" ]]; then continue; fi
+            files=( $pattern )
+            if [[ ${#files[@]} != 1 ]]; then
+              echo "::error::Expected one installer matching $pattern."
+              exit 1
+            fi
+            extension="${files[0]##*.}"
+            cp "${files[0]}" "release-assets/aftereffects-clip-importer-$VERSION-$TARGET.$extension"
+          done <<< "$ASSET_PATHS"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-${{ matrix.target }}
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  publish:
+    needs: [prepare, package]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: installer-*
+          path: release-assets
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Publish installers and release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          shopt -s nullglob
+          assets=()
+          for extension in dmg exe deb AppImage; do
+            files=(release-assets/*."$extension")
+            if [[ ${#files[@]} != 1 ]]; then
+              echo "::error::Expected exactly one .$extension installer."
+              exit 1
+            fi
+            assets+=("${files[0]}")
+          done
+          tag="v$VERSION"
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            test "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA"
+          fi
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "After Effects Clip Importer $tag" --generate-notes
+          fi
+          git fetch origin "refs/tags/$tag:refs/tags/$tag"
+          test "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA"
+          release=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url)
+          test "$(jq -r .isDraft <<< "$release")" = false
+          for asset in "${assets[@]}"; do
+            jq -e --arg name "$(basename "$asset")" --argjson size "$(stat -c %s "$asset")" \
+              '.assets | any(.name == $name and .size == $size)' <<< "$release" >/dev/null
+          done
+          jq -r .url <<< "$release"

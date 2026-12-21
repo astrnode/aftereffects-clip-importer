@@ -328,3 +328,7 @@ impl Renderer {
         Ok(image)
     }
 }
+
+#[cfg(test)]
+#[path = "tests/render.rs"]
+mod tests;

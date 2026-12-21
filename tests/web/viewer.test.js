@@ -1,0 +1,354 @@
+import { readFileSync } from "node:fs";
+import { URL as NodeURL } from "node:url";
+import { act, fireEvent, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const html = readFileSync(new NodeURL("../../clipbridge/web/index.html", import.meta.url), "utf8");
+const byId = id => document.getElementById(id);
+const windowListeners = [];
+let root;
+
+async function startViewer() {
+  await act(async () => {
+    ({ root } = await import("../../clipbridge/web/viewer.js"));
+  });
+}
+
+async function click(element) {
+  await act(async () => element.click());
+}
+
+const statusText = () => byId("status").querySelector('[role="status"], [role="alert"]')?.textContent ?? "";
+const selected = id => document.querySelector(`input[name="${id}"]`).value;
+const dropButton = () => screen.getByRole("button", { name: /Drop a .clip file/ });
+const dropzone = () => byId("drop").firstElementChild;
+const exposure = () => document.querySelector('[aria-label="A exposures"]');
+const activeExposure = () => exposure().querySelector('[aria-pressed="true"]');
+const tracks = () => document.querySelectorAll("#tracks .track");
+
+function dragEvent(type, files) {
+  const event = new Event(type, { cancelable: true });
+  Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], files } });
+  window.dispatchEvent(event);
+  return event;
+}
+
+function clip(overrides = {}) {
+  return {
+    name: "Sample",
+    canvas: [32, 24],
+    crop: [0, 0, 24, 18],
+    fps: 24,
+    start: 1,
+    end: 7,
+    current: 2,
+    timelineId: 1,
+    timelines: [{ id: 1, name: "First cut" }, { id: 2, name: "Second cut" }],
+    warnings: ["Approximate vector brush"],
+    tracks: [
+      { id: 10, name: "A", kind: "animation", visible: true,
+        cels: [{ id: 101, name: "01" }, { id: 102, name: "02" }],
+        exposures: [{ cel: 101, start: 1, end: 4 }, { cel: 102, start: 4, end: 7 }] },
+      { id: 20, name: "B", kind: "animation", visible: false,
+        cels: [{ id: 201, name: "01" }], exposures: [{ cel: 201, start: 1, end: 7 }] },
+    ],
+    ...overrides,
+  };
+}
+
+async function startDesktop({ document = null, project = null, handlers = {} } = {}) {
+  const events = new Map();
+  const defaults = {
+    launch_info: () => ({ document, project }),
+    choose_clip: () => "/fixtures/Sample.clip",
+    open_clip: () => clip(),
+    render_preview: () => [137, 80, 78, 71],
+    camera_outline: () => [[0, 0], [1, 0], [1, 1], [0, 1]],
+  };
+  const invoke = vi.fn(async (command, args) => {
+    const handler = handlers[command] ?? defaults[command];
+    if (!handler) throw new Error("Unexpected Tauri command: " + command);
+    return handler(args);
+  });
+  vi.stubGlobal("__TAURI__", { core: { invoke }, event: {
+    listen: (name, callback) => events.set(name, callback),
+  } });
+  await startViewer();
+  return { invoke, events };
+}
+
+async function change(id, label) {
+  await act(async () => fireEvent.keyDown(byId(id), { key: "ArrowDown" }));
+  await click(screen.getByRole("option", { name: label }));
+}
+
+beforeEach(() => {
+  vi.resetModules();
+  const addEventListener = window.addEventListener.bind(window);
+  vi.spyOn(window, "addEventListener").mockImplementation((type, listener, options) => {
+    windowListeners.push([type, listener, options]);
+    addEventListener(type, listener, options);
+  });
+  document.body.innerHTML = new DOMParser().parseFromString(html, "text/html").body.innerHTML;
+  let objectUrl = 0;
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL() { return "blob:preview-" + ++objectUrl; }
+    static revokeObjectURL() {}
+  });
+});
+
+afterEach(async () => {
+  if (root) await act(async () => root.unmount());
+  root = undefined;
+  windowListeners.splice(0).forEach(args => window.removeEventListener(...args));
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  document.body.replaceChildren();
+});
+
+describe("desktop viewer", () => {
+  it("opens a CLIP, shows exposures, and seeks to a selected exposure", async () => {
+    const { invoke } = await startDesktop();
+    await click(dropButton());
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("open_clip", { path: "/fixtures/Sample.clip" }));
+    await vi.waitFor(() => expect(byId("picture").src).toBe("blob:preview-1"));
+    expect(byId("document-name").textContent).toBe("Sample");
+    expect(screen.getByText("After Effects Clip Importer")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Drawings" })).toBeNull();
+    expect(byId("play").closest("footer")).toBeTruthy();
+    expect(screen.queryByText("Import notes")).toBeNull();
+    expect(activeExposure().textContent).toBe("01");
+
+    await click(byId("hidden-tracks"));
+    expect(tracks()[1].querySelector(".track-name").textContent).toBe("B");
+    await click(tracks()[1].querySelector('[aria-label="B exposures"] button'));
+    expect(byId("frame-label").textContent).toBe("Frame 1 / 6");
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("render_preview", { frame: 1, cel: null, view: "canvas" }));
+    await click(exposure().querySelectorAll("button")[1]);
+    expect(byId("frame-label").textContent).toBe("Frame 4 / 6");
+    expect(activeExposure().textContent).toBe("02");
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("render_preview", { frame: 4, cel: null, view: "canvas" }));
+  });
+
+  it("defaults to the camera guide and keeps an available view when switching timelines", async () => {
+    const first = clip({ cameraSize: [24, 18] });
+    const second = clip({ timelineId: 2, current: 5, cameraSize: [24, 18] });
+    const { events, invoke } = await startDesktop({ handlers: {
+      open_clip: () => first, select_timeline: () => second,
+    } });
+    await act(async () => events.get("clip-drag")({ payload: true }));
+    expect(dropzone().classList.contains("border-accent")).toBe(true);
+    await act(async () => events.get("clip-drop")({ payload: "/fixtures/Sample.clip" }));
+    expect(selected("viewport")).toBe("camera");
+    expect(invoke).toHaveBeenCalledWith("camera_outline", { frame: 2 });
+    await act(async () => events.get("clip-drag")({ payload: true }));
+    expect(screen.getByText("Drop a .clip file to open it.")).toBeTruthy();
+    await act(async () => events.get("clip-drag")({ payload: false }));
+
+    await change("viewport", "Fixed crop preview");
+    await change("timeline", "Second cut");
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("render_preview", { frame: 5, cel: null, view: "crop" }));
+    expect(selected("viewport")).toBe("1");
+    expect(screen.getByText("Fixed crop preview").textContent).toBe("Fixed crop preview");
+  });
+
+  it("uses the selected crop to export into the After Effects project", async () => {
+    const { invoke } = await startDesktop({ document: clip(), project: "Example.aep", handlers: {
+      export_animation: () => ({ count: 2, warnings: [], sentToAfterEffects: true }),
+    } });
+    expect(byId("export").textContent).toBe("Import as Comp");
+    expect(byId("import-target").textContent).toContain("Example.aep");
+    await change("viewport", "Output crop");
+    await click(byId("export"));
+    await vi.waitFor(() => expect(statusText()).toBe("Sent 2 drawings to Example.aep."));
+    expect(invoke).toHaveBeenCalledWith("export_animation", { crop: true });
+    expect(byId("export").textContent).toBe("Export for After Effects");
+    expect(byId("import-target").hidden).toBe(true);
+  });
+
+  it("reports unsupported files and shows the saved script if the handoff fails", async () => {
+    const { events, invoke } = await startDesktop({ document: clip(), project: "Example.aep", handlers: {
+      export_animation: () => ({ warnings: [], handoffError: "Permission denied.", script: "/out/Import into After Effects.jsx" }),
+    } });
+    await act(async () => events.get("clip-drop")({ payload: "/fixtures/Sample.png" }));
+    expect(statusText()).toContain("Choose a Clip Studio Paint .clip file.");
+    expect(invoke).not.toHaveBeenCalledWith("open_clip", expect.anything());
+    await click(byId("export"));
+    await vi.waitFor(() => expect(statusText()).toContain("/out/Import into After Effects.jsx"));
+    expect(Boolean(byId("status").querySelector('[role="alert"]'))).toBe(true);
+  });
+});
+
+it("uses the local viewer API for a browser upload and its frame preview", async () => {
+  vi.stubGlobal("__TAURI__", undefined);
+  window.location.hash = "fixture-token";
+  const fetch = vi.fn(async (path) => {
+    if (path === "/api/document") return { ok: true, json: async () => null };
+    if (path === "/api/open") return { ok: true, json: async () => clip() };
+    if (path === "/api/frame?frame=2&crop=0") return { ok: true, blob: async () => new Blob() };
+    throw new Error("Unexpected viewer route: " + path);
+  });
+  vi.stubGlobal("fetch", fetch);
+  try {
+    await startViewer();
+    const file = new File(["fixture"], "Sample.clip");
+    Object.defineProperty(byId("file"), "files", { value: [file] });
+    await act(async () => fireEvent.change(byId("file")));
+    await vi.waitFor(() => expect(byId("picture").src).toBe("blob:preview-1"));
+    expect(fetch).toHaveBeenCalledWith("/api/open", {
+      method: "POST", body: file, headers: { "X-Aftereffects-Clip-Importer": "fixture-token", "X-Clip-Name": "Sample.clip" },
+    });
+    expect(fetch).toHaveBeenCalledWith("/api/frame?frame=2&crop=0", {
+      headers: { "X-Aftereffects-Clip-Importer": "fixture-token" },
+    });
+  } finally {
+    window.location.hash = "";
+  }
+});
+
+it("draws the camera outline on the loaded preview and hides it in the canvas view", async () => {
+  const context = { clearRect: vi.fn(), fill: vi.fn(), stroke: vi.fn() };
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context);
+  vi.stubGlobal("Path2D", class {
+    moveTo() {}
+    lineTo() {}
+    closePath() {}
+    rect() {}
+  });
+  await startDesktop({ document: clip({ cameraSize: [24, 18] }) });
+  await vi.waitFor(() => expect(byId("picture")).not.toBeNull());
+  const picture = byId("picture");
+  Object.defineProperties(picture, { naturalWidth: { value: 32 }, naturalHeight: { value: 24 } });
+  await vi.waitFor(() => expect(picture.src).toBe("blob:preview-1"));
+  await act(async () => fireEvent.load(picture));
+  expect(context.clearRect).toHaveBeenCalledWith(0, 0, 32, 24);
+  expect(context.fill).toHaveBeenCalledWith(expect.any(Path2D), "evenodd");
+  expect(byId("camera-guide").hidden).toBe(false);
+  await change("viewport", "Full canvas");
+  await act(async () => fireEvent.load(picture));
+  expect(byId("camera-guide").hidden).toBe(true);
+});
+
+it("scrubs the frame, skips unavailable camera crops, and hides the guide for unloaded images", async () => {
+  const { invoke } = await startDesktop({ document: clip({ crop: null, cameraSize: [24, 18] }) });
+  const picture = byId("picture");
+  await act(async () => fireEvent.load(picture));
+  expect(byId("camera-guide").hidden).toBe(true);
+  await act(async () => fireEvent.keyDown(byId("viewport"), { key: "ArrowDown" }));
+  expect(screen.getByRole("option", { name: "Fixed crop preview" }).getAttribute("aria-disabled")).toBe("true");
+  await act(async () => fireEvent.keyDown(byId("viewport"), { key: "Escape" }));
+  await act(async () => fireEvent.change(byId("scrub"), { target: { value: "5" } }));
+  expect(byId("frame-label").textContent).toBe("Frame 5 / 6");
+  expect(invoke).toHaveBeenCalledWith("render_preview", { frame: 5, cel: null, view: "camera" });
+});
+
+it("advances playback by elapsed frames, wraps the timeline, and pauses", async () => {
+  let advance;
+  let ticket = 0;
+  vi.stubGlobal("requestAnimationFrame", vi.fn(callback => {
+    advance = callback;
+    return ++ticket;
+  }));
+  const cancel = vi.fn();
+  vi.stubGlobal("cancelAnimationFrame", cancel);
+  const { invoke } = await startDesktop({ document: clip() });
+  const play = byId("play");
+  await click(play);
+  expect(play.getAttribute("aria-label")).toBe("Pause animation");
+  await act(async () => { advance(0); advance(125); });
+  expect(byId("frame-label").textContent).toBe("Frame 5 / 6");
+  await act(async () => advance(250));
+  expect(byId("frame-label").textContent).toBe("Frame 2 / 6");
+  await click(play);
+  expect(cancel).toHaveBeenCalledWith(ticket);
+  expect(play.getAttribute("aria-label")).toBe("Play animation");
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("render_preview", { frame: 2, cel: null, view: "canvas" }));
+});
+
+it("reports desktop invocation errors and restores the controls after cancellation", async () => {
+  const handlers = {
+    choose_clip: () => { throw new Error("Cannot open the file picker"); },
+    select_timeline: () => { throw new Error("Timeline unavailable"); },
+    open_clip: () => { throw new Error("Cannot read drawing"); },
+    render_preview: () => { throw new Error("Preview failed"); },
+    export_animation: () => { throw new Error("Export failed"); },
+  };
+  const { events } = await startDesktop({ document: clip(), handlers });
+  await vi.waitFor(() => expect(statusText()).toBe("Preview failed"));
+  await click(byId("open"));
+  await vi.waitFor(() => expect(statusText()).toBe("Cannot open the file picker"));
+  await act(async () => events.get("clip-drop")({ payload: "/fixtures/Sample.clip" }));
+  expect(statusText()).toBe("Cannot read drawing");
+
+  await change("timeline", "Second cut");
+  await vi.waitFor(() => expect(statusText()).toBe("Timeline unavailable"));
+  expect(selected("timeline")).toBe("1");
+
+  await click(byId("export"));
+  await vi.waitFor(() => expect(statusText()).toBe("Export failed"));
+  handlers.export_animation = () => null;
+  await click(byId("export"));
+  await vi.waitFor(() => expect(byId("status").hidden).toBe(true));
+  expect(byId("export").disabled).toBe(false);
+});
+
+it("reports an unavailable launch context", async () => {
+  await startDesktop({ handlers: { launch_info: () => { throw new Error("Desktop unavailable"); } } });
+  expect(statusText()).toBe("Desktop unavailable");
+  expect(Boolean(byId("status").querySelector('[role="alert"]'))).toBe(true);
+});
+
+it("uses the browser file picker, handles drag feedback, and downloads the export", async () => {
+  vi.stubGlobal("__TAURI__", undefined);
+  vi.stubGlobal("setTimeout", vi.fn(callback => { callback(); }));
+  const file = new File(["fixture"], "Sample.clip");
+  const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  let opened = false;
+  const fetch = vi.fn(async path => {
+    switch (path) {
+      case "/api/document":
+        return { ok: true, json: async () => null };
+      case "/api/open":
+        if (!opened) {
+          opened = true;
+          return { ok: false, json: async () => ({ error: "Upload failed" }) };
+        }
+        return { ok: true, json: async () => clip() };
+      case "/api/timeline?id=2":
+        return { ok: true, json: async () => clip({ timelineId: 2 }) };
+      case "/api/frame?frame=2&crop=0":
+      case "/api/export?crop=0":
+        return { ok: true, blob: async () => new Blob() };
+      default:
+        throw new Error("Unexpected viewer route: " + path);
+    }
+  });
+  vi.stubGlobal("fetch", fetch);
+  await startViewer();
+  const pick = vi.spyOn(byId("file"), "click").mockImplementation(() => {});
+  await click(dropButton());
+  expect(pick).toHaveBeenCalledOnce();
+  await act(async () => expect(dragEvent("dragover", [file]).defaultPrevented).toBe(true));
+  expect(dropzone().classList.contains("border-accent")).toBe(true);
+  await act(async () => dragEvent("dragleave", []));
+  expect(dropzone().classList.contains("border-accent")).toBe(false);
+  const wrongFile = new File(["fixture"], "Sample.png");
+  await act(async () => fireEvent.drop(dropzone(), { dataTransfer: { files: [wrongFile] } }));
+  expect(statusText()).toContain("Choose a Clip Studio Paint .clip file.");
+  await act(async () => fireEvent.drop(dropzone(), { dataTransfer: { files: [file] } }));
+  await vi.waitFor(() => expect(statusText()).toBe("Upload failed"));
+  await act(async () => dragEvent("drop", [file]));
+  await vi.waitFor(() => expect(byId("picture").src).toBe("blob:preview-1"));
+  await change("timeline", "Second cut");
+  await vi.waitFor(() => expect(selected("timeline")).toBe("2"));
+  await vi.waitFor(() => expect(byId("export").disabled).toBe(false));
+  expect(fetch).toHaveBeenCalledWith("/api/timeline?id=2", {
+    method: "POST", headers: { "X-Aftereffects-Clip-Importer": "" },
+  });
+  await click(byId("export"));
+  await vi.waitFor(() => expect(statusText()).toContain("Export downloaded"));
+  expect(download.mock.instances[0].download).toBe("Sample - After Effects Clip Importer.zip");
+  expect(screen.queryByText("Import notes")).toBeNull();
+  await click(screen.getByRole("button", { name: "Dismiss notification" }));
+  expect(byId("status").hidden).toBe(true);
+});

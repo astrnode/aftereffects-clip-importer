@@ -57,7 +57,7 @@ function installRust() {
     return;
   }
 
-  const installerDir = mkdtempSync(join(tmpdir(), "clip-bridge-rustup-"));
+  const installerDir = mkdtempSync(join(tmpdir(), "aftereffects-clip-importer-rustup-"));
   try {
     const arch = { x64: "x86_64", arm64: "aarch64", ia32: "i686" }[process.arch];
     if (windows && !arch) throw new Error(`Unsupported Rust host architecture ${process.arch}.`);

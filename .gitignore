@@ -9,3 +9,8 @@ __pycache__/
 node_modules/
 out/
 /target/
+
+/.coverage
+/coverage/
+/clipbridge/web-dist/
+/src-tauri/gen/

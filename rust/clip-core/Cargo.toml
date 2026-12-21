@@ -1,6 +1,6 @@
 [package]
 name = "clip-core"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2024"
 license = "GPL-3.0-only"
 
@@ -13,8 +13,8 @@ anyhow = "1"
 crc32fast = "1"
 flate2 = "1"
 png = "0.18"
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
-tiny-skia = "0.11"
+tiny-skia = "0.12"

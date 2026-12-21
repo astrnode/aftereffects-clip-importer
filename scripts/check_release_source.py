@@ -38,9 +38,21 @@ def check_release():
         ["git", "show", f"{base_sha}:{APP_CONFIG.as_posix()}"], encoding="utf-8"
     )
     base_version = json.loads(base_config)["version"]
-    if parts <= version_parts(base_version):
-        raise ValueError(f"Release {version} must be newer than {base_version} on main.")
-    print(f"Release {version} is newer than {base_version} on main.")
+    tags = subprocess.check_output(
+        ["git", "tag", "--merged", base_sha, "--list", "v*"], encoding="utf-8"
+    ).splitlines()
+    released_versions = [
+        version_parts(tag[1:]) for tag in tags
+        if re.fullmatch(r"v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}", tag)
+    ]
+    if not released_versions:
+        if version != "0.0.1":
+            raise ValueError("The first tagged release must be 0.0.1.")
+        print("Verified first tagged release 0.0.1.")
+    else:
+        if parts <= max(version_parts(base_version), *released_versions):
+            raise ValueError(f"Release {version} must be newer than the previous release on main.")
+        print(f"Verified release {version} is newer than the previous release on main.")
 
 
 if __name__ == "__main__":

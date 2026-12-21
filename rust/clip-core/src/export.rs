@@ -120,7 +120,7 @@ struct IndividualLayer {
 }
 
 pub fn suggested_destination(parent: &Path, title: &str) -> PathBuf {
-    let folder = format!("{} - Clip Bridge", portable(title));
+    let folder = format!("{} - After Effects Clip Importer", portable(title));
     let mut candidate = parent.join(&folder);
     for revision in 2.. {
         if !candidate.exists() {
@@ -350,3 +350,7 @@ pub fn export_layers(document: Arc<Document>, destination: &Path, crop: bool) ->
     })?;
     Ok(entries.len())
 }
+
+#[cfg(test)]
+#[path = "tests/export.rs"]
+mod tests;

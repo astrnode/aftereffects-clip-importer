@@ -17,7 +17,7 @@ from .format import ClipError
 from .render import Renderer
 
 
-ASSETS = Path(__file__).with_name("web")
+ASSETS = Path(__file__).with_name("web-dist")
 MAX_UPLOAD = 2 * 1024**3
 
 
@@ -59,7 +59,7 @@ class ViewerRequest(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
         if filename:
             self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
         self.end_headers()
@@ -79,14 +79,14 @@ class ViewerRequest(BaseHTTPRequestHandler):
         if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
             self._json({"error": "Invalid local viewer address."}, 403)
             return
-        static = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
-                  "/viewer.js": ("viewer.js", "text/javascript")}
+        static = {"/": ("index.html", "text/html"), "/index.css": ("index.css", "text/css"),
+                  "/viewer.js": ("viewer.js", "text/javascript"), "/icon.png": ("icon.png", "image/png")}
         if method == "GET" and target.path in static:
             file, kind = static[target.path]
-            self._respond((ASSETS / file).read_bytes(), kind + "; charset=utf-8")
+            self._respond((ASSETS / file).read_bytes(), kind)
             return
-        if self.headers.get("X-Clip-Bridge") != self.server.token:
-            self._json({"error": "Open the viewer using the URL printed by Clip Bridge."}, 403)
+        if self.headers.get("X-Aftereffects-Clip-Importer") != self.server.token:
+            self._json({"error": "Open the viewer using the URL printed by After Effects Clip Importer."}, 403)
             return
         try:
             with self.server.lock:
@@ -160,7 +160,7 @@ class ViewerRequest(BaseHTTPRequestHandler):
                             archive.write(file, file.relative_to(package.parent))
                 self.send_response(200)
                 self.send_header("Content-Type", "application/zip")
-                self.send_header("Content-Disposition", 'attachment; filename="Clip Bridge.zip"')
+                self.send_header("Content-Disposition", 'attachment; filename="After Effects Clip Importer.zip"')
                 self.send_header("Content-Length", zip_path.stat().st_size)
                 self.send_header("X-Clip-Warning-Count", str(len(manifest["warnings"])))
                 self.end_headers()
@@ -171,10 +171,12 @@ class ViewerRequest(BaseHTTPRequestHandler):
 
 
 def serve(port=0, no_browser=False):
+    if not (ASSETS / "index.html").is_file():
+        raise ClipError("Build the viewer first with npm ci and npm run build:web.")
     with tempfile.TemporaryDirectory(prefix="clipbridge-view-") as directory:
         with ViewerServer(port, Path(directory)) as server:
             url = f"http://127.0.0.1:{server.server_port}/#{server.token}"
-            print(f"Clip Bridge viewer: {url}", flush=True)
+            print(f"After Effects Clip Importer viewer: {url}", flush=True)
             if not no_browser:
                 webbrowser.open(url)
             try:
