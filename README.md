@@ -1,16 +1,16 @@
-# Clip Importer
+# After Effects Clip Importer
 
 [![CI on develop](https://github.com/astrnode/aftereffects-clip-importer/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/astrnode/aftereffects-clip-importer/actions/workflows/ci.yml?query=branch%3Adevelop)
 [![GPL-3.0-only license](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
 [![Dependabot](https://img.shields.io/badge/Dependabot-enabled-025E8C?logo=dependabot&logoColor=white)](.github/dependabot.yml)
 [![Rust coverage on develop](https://codecov.io/gh/astrnode/aftereffects-clip-importer/branch/develop/graph/badge.svg?flag=rust)](https://app.codecov.io/gh/astrnode/aftereffects-clip-importer)
 
-Clip Importer opens Clip Studio Paint `.clip` files in a desktop window. Preview the timeline, inspect individual drawings, and import the original cel exposures as editable After Effects layers. The desktop app runs locally without Python, Clip Studio Paint, or a separate web server.
+After Effects Clip Importer opens Clip Studio Paint `.clip` files in a desktop window. Preview the timeline and import the original cel exposures as editable After Effects layers. The desktop app runs locally without Python, Clip Studio Paint, or a separate web server.
 
 ## Import into After Effects
 
 1. Open an After Effects project. On macOS, go to **After Effects → Settings → Scripting & Expressions**. On Windows, use **Edit → Preferences → Scripting & Expressions**. Enable **Allow Scripts to Write Files and Access Network** so the launcher can exchange local files with the app. [Adobe scripting settings](https://helpx.adobe.com/after-effects/desktop/automate-in-after-effects/automate-animation/scripts.html)
-2. Choose **File → Scripts → Run Script File…** and select the After Effects launcher. If prompted for the app, select `Clip Bridge.app` on macOS or `clip-bridge.exe` on Windows. [Clip Bridge.jsx](aftereffects/Clip%20Bridge.jsx)
+2. Choose **File → Scripts → Run Script File…** and select the After Effects launcher. If prompted for the app, select `After Effects Clip Importer.app` on macOS or `clip-bridge.exe` on Windows. [Clip Bridge.jsx](aftereffects/Clip%20Bridge.jsx)
 3. Drop a `.clip` file into the app or click **Open .clip**. Use **Full canvas** or **Output crop** to preview the drawing area. When a timeline has a supported 2D camera, the app defaults to **Camera guide**, which dims the area outside the moving frame. **Fixed crop preview** shows the static output bounds when available.
 4. Click **Import as Comp** and choose where to save the footage package. After Effects creates the composition in the project that launched the importer. Keep the footage package with your project.
 
@@ -23,17 +23,27 @@ For a timeline with one visible 2D camera, the cut uses the camera’s output di
 ### Permission errors
 
 - If macOS reports **Operation not permitted** when launching from After Effects, use the launcher bundled with the app and replace any older copy in the After Effects Scripts folder. The launcher uses `~/Library/Application Support/Clip Bridge` for the local handoff.
-- If the app cannot open the `.clip` file or write the footage package, choose a location your account can access. On macOS, you can also check the app’s permissions under **System Settings → Privacy & Security → Files & Folders**. The current build appears there as **Clip Bridge**.
+- If the app cannot open the `.clip` file or write the footage package, choose a location your account can access. On macOS, you can also check the app’s permissions under **System Settings → Privacy & Security → Files & Folders**. The current build appears there as **After Effects Clip Importer**.
 
 ## Build the desktop app
 
-Install Node.js with npm and the platform dependencies for Tauri. [Tauri build prerequisites](https://v2.tauri.app/start/prerequisites/)
+Installers for macOS, Windows, and Linux are published on [GitHub Releases](https://github.com/astrnode/aftereffects-clip-importer/releases).
+
+Install Node.js 24.15 or newer in the 24.x series with npm and the platform dependencies for Tauri. [Tauri build prerequisites](https://v2.tauri.app/start/prerequisites/)
 
 ```sh
 git clone https://github.com/astrnode/aftereffects-clip-importer.git
 cd aftereffects-clip-importer
 npm ci --ignore-scripts
 ```
+
+Start the desktop app in development mode with:
+
+```sh
+npm run dev
+```
+
+Vite watches the web frontend and hot-reloads changes in the Tauri window. Press Ctrl+C in the terminal to stop the development session.
 
 On macOS, the build writes the app bundle to `target/release/bundle/macos/`. [Tauri macOS app bundles](https://v2.tauri.app/distribute/macos-application-bundle/)
 
@@ -47,9 +57,17 @@ On Windows, the build writes the installer to `target/release/bundle/nsis/`. It 
 npm exec --yes --package @tauri-apps/cli@2.12.6 -- tauri build --bundles nsis
 ```
 
-Both bundles include the launcher under `After Effects/Clip Bridge.jsx` in the app resources. Tauri builds the frontend automatically. For a direct Cargo development build, run `npm run build:web` before `cargo build --locked -p clip-bridge`.
+On Linux, build Debian and AppImage packages with:
 
-The viewer uses AstrUI. The local package in `vendor/` is built from AstrUI's `feature/components` worktree so that the new components can be used before they are published to npm.
+```sh
+npm exec --yes --package @tauri-apps/cli@2.12.6 -- tauri build --bundles deb,appimage
+```
+
+The bundles include the launcher under `After Effects/Clip Bridge.jsx` in the app resources. Tauri builds the frontend automatically. For a direct Cargo development build, run `npm run build:web` before `cargo build --locked -p clip-bridge`.
+
+The viewer uses the published AstrUI library. The importer-specific workspace components live in `clipbridge/web/workspace-components.jsx`.
+
+For local testing on macOS, build an app bundle using `npm exec --yes --package @tauri-apps/cli@2.12.6 -- tauri build --debug --bundles app`, then run `aftereffects/Clip Bridge.jsx` from the source checkout in After Effects. The launcher locates the local app bundle, including debug builds. You can also run the launcher bundled with the app to target that specific build.
 
 ## Renderer verification
 
@@ -90,7 +108,7 @@ cargo llvm-cov --locked --workspace --lcov --output-path coverage/rust.lcov
 
 On Linux, CI also exercises the native open and export dialogs with `xvfb`, `xauth`, `xdotool`, and `dbus-daemon` installed. Prefix the Cargo command with `CLIP_IMPORTER_NATIVE_TESTS=1 GTK_USE_PORTAL=0 xvfb-run -a dbus-run-session --` to include those checks locally. The coverage workflow uses Rust 1.99.0.
 
-Use Node.js 24 for the viewer tests.
+Use Node.js 24.15 or newer in the 24.x series for the viewer tests.
 
 ```sh
 npm ci --ignore-scripts
@@ -123,9 +141,10 @@ Dependabot checks Cargo, npm, pip, and GitHub Actions weekly. Minor and patch up
 Open feature and fix PRs against `develop`, the default branch. Both `develop` and `main` require pull requests and passing CI. Use a merge commit for releases to keep their history connected to `develop`.
 
 1. Start a release branch from the latest `develop`. For a hotfix release, start from `main`.
-2. Bump the desktop version in `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, then refresh `Cargo.lock` with `cargo check --workspace`. Use a stable version newer than the one on `main`.
-3. Open a PR from `release/<version>` in this repository to `main`. Merge it with a merge commit after `validate` and `release-source` pass.
-4. Open a PR from `main` back to `develop` and use a merge commit to bring back the release changes.
+2. Bump the workspace version in `src-tauri/Cargo.toml`, `rust/clip-core/Cargo.toml`, and `src-tauri/tauri.conf.json`, then refresh `Cargo.lock` with `cargo check --workspace`. The first tagged release is `0.0.1`; later stable releases must increase the version on `main`.
+3. Open a PR from `release/<version>` in this repository to `main`. Merge it with a merge commit after `validate`, `release-source`, and the desktop package builds pass.
+4. The [desktop release workflow](.github/workflows/desktop-release.yml) builds the installers from the merge commit and publishes a GitHub Release with the corresponding `v<version>` tag, a Windows installer, a universal macOS disk image, and Linux Debian and AppImage packages.
+5. Open a PR from `main` back to `develop` and use a merge commit to bring back the release changes.
 
 ## License
 
