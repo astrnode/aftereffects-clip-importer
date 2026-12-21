@@ -170,7 +170,7 @@ fn handoff_commits_only_one_result() -> anyhow::Result<()> {
     let mut handoff = Handoff::open(&request)?;
     let script = folder
         .path()
-        .join("アニメ - Clip Bridge/Import into After Effects.jsx");
+        .join("アニメ - After Effects Clip Importer/Import into After Effects.jsx");
     handoff.reply("ready", Some(&script), None)?;
     assert!(handoff.reply("cancelled", None, None).is_err());
     let actual: serde_json::Value = serde_json::from_reader(std::fs::File::open(result)?)?;

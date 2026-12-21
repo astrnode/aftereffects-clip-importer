@@ -1,16 +1,16 @@
 (function () {
-    var section = "Clip Bridge";
+    var section = "After Effects Clip Importer";
     var settingsKey = "appExecutable";
     var windows = /windows/i.test($.os);
     var state = $.global.clipBridgeAfterEffects || {};
     $.global.clipBridgeAfterEffects = state;
 
     function readFile(file) {
-        if (file.length > 262144) { throw new Error("Clip Bridge returned an oversized response."); }
+        if (file.length > 262144) { throw new Error("After Effects Clip Importer returned an oversized response."); }
         file.encoding = "UTF-8";
         if (!file.open("r")) {
-            throw new Error("After Effects could not read the Clip Bridge response. Check that your account " +
-                "can read and write the request folder, then run Clip Bridge.jsx again.\n\n" +
+            throw new Error("After Effects could not read the After Effects Clip Importer response. Check that your account " +
+                "can read and write the request folder, then run After Effects Clip Importer.jsx again.\n\n" +
                 file.parent.fsName + "\n" + file.error);
         }
         try { return file.read(); } finally { file.close(); }
@@ -22,20 +22,20 @@
         var member = /^\s*"(version|status|script|message)"\s*:\s*/;
         var numberValue = /^[0-9]+/;
         var stringValue = /^"((?:[^"\\\x00-\x1f]|\\(?:["\\\/bfnrt]|u[0-9a-fA-F]{4}))*)"/;
-        if (!body) { throw new Error("Clip Bridge returned an invalid response."); }
+        if (!body) { throw new Error("After Effects Clip Importer returned an invalid response."); }
         var result = {};
         var rest = body[1];
         var escaped = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" };
         while (rest.replace(/\s/g, "")) {
             var field = member.exec(rest);
             if (!field || result[field[1]] !== undefined) {
-                throw new Error("Clip Bridge returned an invalid response.");
+                throw new Error("After Effects Clip Importer returned an invalid response.");
             }
             // Match the key separately because ExtendScript can lose captures before an alternative.
             var key = field[1];
             rest = rest.substring(field[0].length);
             var value = (key === "version" ? numberValue : stringValue).exec(rest);
-            if (!value) { throw new Error("Clip Bridge returned an invalid response."); }
+            if (!value) { throw new Error("After Effects Clip Importer returned an invalid response."); }
             result[key] = key === "version" ? Number(value[0]) :
                 value[1].replace(/\\(u[0-9a-fA-F]{4}|.)/g, function (_, code) {
                     if (code.length === 5) { return String.fromCharCode(parseInt(code.substring(1), 16)); }
@@ -44,12 +44,12 @@
             rest = rest.substring(value[0].length).replace(/^\s+/, "");
             if (!rest) { break; }
             if (rest.charAt(0) !== "," || !rest.substring(1).replace(/\s/g, "")) {
-                throw new Error("Clip Bridge returned an invalid response.");
+                throw new Error("After Effects Clip Importer returned an invalid response.");
             }
             rest = rest.substring(1);
         }
         if (result.version !== 1 || typeof result.status !== "string") {
-            throw new Error("This response requires a compatible version of Clip Bridge.");
+            throw new Error("This response requires a compatible version of After Effects Clip Importer.");
         }
         return result;
     }
@@ -113,7 +113,7 @@
     function readyScript(reply) {
         var path = reply.script;
         if (typeof path !== "string") {
-            throw new Error("Clip Bridge returned an invalid package path.");
+            throw new Error("After Effects Clip Importer returned an invalid package path.");
         }
         if (windows) {
             var drive = path.charAt(0).toUpperCase();
@@ -121,7 +121,7 @@
             var drivePath = drive >= "A" && drive <= "Z" && path.charAt(1) === ":" &&
                 (root === "\\" || root === "/");
             if (!drivePath && path.substring(0, 2) !== "\\\\") {
-                throw new Error("Clip Bridge returned an invalid package path.");
+                throw new Error("After Effects Clip Importer returned an invalid package path.");
             }
             if (path.substring(0, 8).toUpperCase() === "\\\\?\\UNC\\") {
                 path = "\\\\" + path.substring(8);
@@ -129,7 +129,7 @@
                 path = path.substring(4);
             }
         } else if (path.charAt(0) !== "/") {
-            throw new Error("Clip Bridge returned an invalid package path.");
+            throw new Error("After Effects Clip Importer returned an invalid package path.");
         }
         var file = new File(path);
         if (!file.exists || File.decode(file.name) !== "Import into After Effects.jsx" ||
@@ -151,9 +151,9 @@
                 return;
             }
             if (reply.status === "error") {
-                throw new Error(reply.message || "Clip Bridge could not export the drawings.");
+                throw new Error(reply.message || "After Effects Clip Importer could not export the drawings.");
             }
-            if (reply.status !== "ready") { throw new Error("Clip Bridge returned an unknown status."); }
+            if (reply.status !== "ready") { throw new Error("After Effects Clip Importer returned an unknown status."); }
             job.script = readyScript(reply);
         } catch (error) {
             cleanup(job);
@@ -166,8 +166,8 @@
             importResult(job);
             return;
         }
-        if (confirm("The After Effects project changed while Clip Bridge was open. " +
-            "The package is ready. Return to " + job.name + " and run Clip Bridge again to retry, " +
+        if (confirm("The After Effects project changed while After Effects Clip Importer was open. " +
+            "The package is ready. Return to " + job.name + " and run After Effects Clip Importer again to retry, " +
             "or run the exported script manually from File > Scripts > Run Script File.\n\n" +
             "Show the export folder?", false, section)) {
             job.script.parent.execute();
@@ -178,11 +178,11 @@
         if (!path) { return null; }
         if (!windows && /\.app\/?$/i.test(path)) {
             var bundle = new Folder(path);
-            var bundled = new File(bundle.fsName + "/Contents/MacOS/clip-bridge");
+            var bundled = new File(bundle.fsName + "/Contents/MacOS/aftereffects-clip-importer");
             return bundled.exists ? { binary: bundled, bundle: bundle } : null;
         }
         var binary = new File(path);
-        var expected = windows ? "clip-bridge.exe" : "clip-bridge";
+        var expected = windows ? "aftereffects-clip-importer.exe" : "aftereffects-clip-importer";
         return binary.exists && binary.name.toLowerCase() === expected ? { binary: binary } : null;
     }
 
@@ -190,7 +190,7 @@
         var candidates = [];
         var productName = "After Effects Clip Importer";
         var checkout = new File($.fileName).parent.parent;
-        var binary = windows ? "clip-bridge.exe" : "clip-bridge";
+        var binary = windows ? "aftereffects-clip-importer.exe" : "aftereffects-clip-importer";
         if (!windows) {
             // The launcher in an app bundle should open that exact build.
             var contents = checkout.parent;
@@ -211,20 +211,18 @@
             var installs = [$.getenv("LOCALAPPDATA"), $.getenv("ProgramFiles")];
             for (var i = 0; i < installs.length; i++) {
                 if (installs[i]) {
-                    candidates.push(installs[i] + "/" + productName + "/clip-bridge.exe");
-                    candidates.push(installs[i] + "/Clip Bridge/clip-bridge.exe");
+                    candidates.push(installs[i] + "/" + productName + "/aftereffects-clip-importer.exe");
                 }
             }
         } else {
             candidates.push("/Applications/" + productName + ".app", "~/Applications/" + productName + ".app");
-            candidates.push("/Applications/Clip Bridge.app", "~/Applications/Clip Bridge.app");
         }
         for (var j = 0; j < candidates.length; j++) {
             var installed = resolveApp(candidates[j]);
             if (installed) { return installed; }
         }
 
-        var picked = File.openDialog(windows ? "Locate clip-bridge.exe" : "Locate " + productName + ".app");
+        var picked = File.openDialog(windows ? "Locate aftereffects-clip-importer.exe" : "Locate " + productName + ".app");
         if (!picked) { return null; }
         var selection = resolveApp(picked.fsName);
         if (!selection) { throw new Error("Select the built " + productName + " application."); }
@@ -262,7 +260,7 @@
         if (windows) {
             var args = powershellQuote('--ae-request "' + path + '"');
             var ps = "try { Start-Process -FilePath " + powershellQuote(installation.binary.fsName) +
-                " -ArgumentList " + args + " -ErrorAction Stop; [Console]::WriteLine('clip-bridge-started') } " +
+                " -ArgumentList " + args + " -ErrorAction Stop; [Console]::WriteLine('aftereffects-clip-importer-started') } " +
                 "catch { [Console]::WriteLine($_.Exception.Message) }";
             var powershell = new File(
                 $.getenv("SystemRoot") + "/System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -272,16 +270,16 @@
                 '" -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ' + utf16Base64(ps);
         } else if (installation.bundle) {
             var open = "/usr/bin/open -n -a " + shellQuote(installation.bundle.fsName) +
-                " --args --ae-request " + shellQuote(path) + " 2>&1 && printf 'clip-bridge-started\\n'";
+                " --args --ae-request " + shellQuote(path) + " 2>&1 && printf 'aftereffects-clip-importer-started\\n'";
             command = "/bin/sh -c " + shellQuote(open);
         } else {
             var run = shellQuote(installation.binary.fsName) + " --ae-request " + shellQuote(path) +
-                " </dev/null >/dev/null 2>&1 & printf 'clip-bridge-started\\n'";
+                " </dev/null >/dev/null 2>&1 & printf 'aftereffects-clip-importer-started\\n'";
             command = "/bin/sh -c " + shellQuote(run);
         }
         var output = String(system.callSystem(command) || "");
-        if (!/(^|\r?\n)clip-bridge-started(?:\r?\n|$)/.test(output)) {
-            throw new Error("Could not open Clip Bridge." + (output ? "\n\n" + output : ""));
+        if (!/(^|\r?\n)aftereffects-clip-importer-started(?:\r?\n|$)/.test(output)) {
+            throw new Error("Could not open After Effects Clip Importer." + (output ? "\n\n" + output : ""));
         }
     }
 
@@ -290,22 +288,22 @@
         if (!windows) {
             // macOS restricts the TemporaryItems folder returned by After Effects' Folder.temp.
             var userData = Folder.userData || new Folder("~/Library/Application Support");
-            parent = new Folder(userData.fsName + "/Clip Bridge");
+            parent = new Folder(userData.fsName + "/After Effects Clip Importer");
             if (!parent.exists && !parent.create() && !parent.exists) {
-                throw new Error("After Effects could not create the Clip Bridge handoff folder. " +
-                    "Check that your account can write to Application Support, then run Clip Bridge.jsx again.\n\n" +
+                throw new Error("After Effects could not create the After Effects Clip Importer handoff folder. " +
+                    "Check that your account can write to Application Support, then run After Effects Clip Importer.jsx again.\n\n" +
                     parent.fsName + "\n" + parent.error);
             }
         }
         var directory;
         for (var i = 0; i < 10; i++) {
             var suffix = new Date().getTime() + "-" + Math.floor(Math.random() * 1000000000);
-            directory = new Folder(parent.fsName + "/clip-bridge-ae-" + suffix);
+            directory = new Folder(parent.fsName + "/aftereffects-clip-importer-ae-" + suffix);
             if (!directory.exists && directory.create()) { break; }
         }
         if (i === 10) {
-            throw new Error("After Effects could not create a Clip Bridge request. Check that your account " +
-                "can write to the following folder, then run Clip Bridge.jsx again.\n\n" +
+            throw new Error("After Effects could not create a After Effects Clip Importer request. Check that your account " +
+                "can write to the following folder, then run After Effects Clip Importer.jsx again.\n\n" +
                 parent.fsName + "\n" + directory.error);
         }
         var path = projectPath(project);
@@ -323,8 +321,8 @@
                 ',"project":{"name":' + jsonString(job.name) + ',"path":' +
                 (path === null ? "null" : jsonString(path)) + "}}";
             job.request.encoding = "UTF-8";
-            var writeHelp = "After Effects could not write the Clip Bridge request. Check that your account " +
-                "can write to the following folder, then run Clip Bridge.jsx again.\n\n" + parent.fsName + "\n";
+            var writeHelp = "After Effects could not write the After Effects Clip Importer request. Check that your account " +
+                "can write to the following folder, then run After Effects Clip Importer.jsx again.\n\n" + parent.fsName + "\n";
             if (!job.request.open("w")) { throw new Error(writeHelp + job.request.error); }
             try {
                 if (!job.request.write(payload)) { throw new Error(writeHelp + job.request.error); }
@@ -342,7 +340,7 @@
         var existing = state.job;
         if (existing) {
             if (existing.script && canRetryInProject(existing)) {
-                if (confirm("Import the waiting Clip Bridge package into " + existing.name + "?",
+                if (confirm("Import the waiting After Effects Clip Importer package into " + existing.name + "?",
                     false, section)) {
                     importResult(existing);
                 }
@@ -350,7 +348,7 @@
             }
             var notice = existing.script ?
                 "A package is waiting for " + existing.name + ".\n\n" + existing.script.fsName :
-                "A Clip Bridge import request is already open.";
+                "A After Effects Clip Importer import request is already open.";
             if (!confirm(notice + "\n\nStart a new request?", true, section)) { return; }
             endPolling(existing);
             state.job = null;
@@ -361,7 +359,7 @@
         );
         if (allowed !== 1) {
             throw new Error("Enable Allow Scripts to Write Files and Access Network under " +
-                "Scripting & Expressions in After Effects settings, then run Clip Bridge again.");
+                "Scripting & Expressions in After Effects settings, then run After Effects Clip Importer again.");
         }
         if (!app.project) { throw new Error("Open or create an After Effects project first."); }
 

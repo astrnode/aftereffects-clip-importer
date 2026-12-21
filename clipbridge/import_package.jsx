@@ -21,7 +21,7 @@
         for (var j = 0; j < manifest.tracks[i].cels.length; j++) {
             var file = sourceFile(manifest.tracks[i].cels[j]);
             if (!file.exists) {
-                var missing = "Missing Clip Bridge footage: " + file.fsName;
+                var missing = "Missing After Effects Clip Importer footage: " + file.fsName;
                 if (isBridgeCall) { throw new Error(missing); }
                 alert(missing);
                 return;
@@ -234,7 +234,7 @@
             try { created[i].remove(); } catch (cleanupError) {}
         }
         if (isBridgeCall) { throw error; }
-        alert("Clip Bridge import failed.\n" + error.toString());
+        alert("After Effects Clip Importer import failed.\n" + error.toString());
     } finally {
         app.endUndoGroup();
     }

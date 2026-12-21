@@ -45,7 +45,7 @@ function render() {
 async function request(path, options = {}) {
   const response = await fetch(path, {
     ...options,
-    headers: {"X-Clip-Bridge": token, ...options.headers}
+    headers: {"X-Aftereffects-Clip-Importer": token, ...options.headers}
   });
   if (!response.ok) {
     const body = await response.json();
@@ -312,7 +312,7 @@ async function exportAnimation() {
     const url = URL.createObjectURL(await response.blob());
     const link = document.createElement("a");
     link.href = url;
-    link.download = clip.name + " - Clip Bridge.zip";
+    link.download = clip.name + " - After Effects Clip Importer.zip";
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
     message("Export downloaded. Unzip it and run Import into After Effects.jsx in After Effects.");

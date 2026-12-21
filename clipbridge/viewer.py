@@ -85,8 +85,8 @@ class ViewerRequest(BaseHTTPRequestHandler):
             file, kind = static[target.path]
             self._respond((ASSETS / file).read_bytes(), kind)
             return
-        if self.headers.get("X-Clip-Bridge") != self.server.token:
-            self._json({"error": "Open the viewer using the URL printed by Clip Bridge."}, 403)
+        if self.headers.get("X-Aftereffects-Clip-Importer") != self.server.token:
+            self._json({"error": "Open the viewer using the URL printed by After Effects Clip Importer."}, 403)
             return
         try:
             with self.server.lock:
@@ -160,7 +160,7 @@ class ViewerRequest(BaseHTTPRequestHandler):
                             archive.write(file, file.relative_to(package.parent))
                 self.send_response(200)
                 self.send_header("Content-Type", "application/zip")
-                self.send_header("Content-Disposition", 'attachment; filename="Clip Bridge.zip"')
+                self.send_header("Content-Disposition", 'attachment; filename="After Effects Clip Importer.zip"')
                 self.send_header("Content-Length", zip_path.stat().st_size)
                 self.send_header("X-Clip-Warning-Count", str(len(manifest["warnings"])))
                 self.end_headers()
@@ -176,7 +176,7 @@ def serve(port=0, no_browser=False):
     with tempfile.TemporaryDirectory(prefix="clipbridge-view-") as directory:
         with ViewerServer(port, Path(directory)) as server:
             url = f"http://127.0.0.1:{server.server_port}/#{server.token}"
-            print(f"Clip Bridge viewer: {url}", flush=True)
+            print(f"After Effects Clip Importer viewer: {url}", flush=True)
             if not no_browser:
                 webbrowser.open(url)
             try:

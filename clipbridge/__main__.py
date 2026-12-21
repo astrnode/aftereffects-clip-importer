@@ -55,7 +55,7 @@ def main():
                 for warning in sorted(document.warnings):
                     print(f"Warning: {warning}", file=sys.stderr)
     except (ValueError, KeyError, sqlite3.Error, OSError) as exc:
-        print(f"Clip Bridge: {exc}", file=sys.stderr)
+        print(f"After Effects Clip Importer: {exc}", file=sys.stderr)
         return 1
     return 0
 
