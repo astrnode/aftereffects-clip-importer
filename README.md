@@ -134,6 +134,13 @@ Animated camera-folder opacity, transform or opacity keyframes on other layers, 
 
 To build the app, run tests, or contribute changes, see the [contribution guide](CONTRIBUTING.md).
 
+## Credits
+
+After Effects Clip Importer was made possible by the work of the developers and contributors who have reverse-engineered Clip Studio Paint's `.clip` file format and shared their findings with the community. Special thanks to the following projects for their published research.
+
+- [wamsoft/clipparse](https://github.com/wamsoft/clipparse) for documenting the file structure, raster image data, layers, and compositing behavior.
+- [Aodaruma/clipfile-rs](https://github.com/Aodaruma/clipfile-rs) for documenting vector data, animation timelines, action mixer curves, and 2D camera data.
+
 ## License
 
 Copyright © 2026 Mohammed Almeraikhi. Distributed under the [GNU General Public License, version 3](LICENSE).
