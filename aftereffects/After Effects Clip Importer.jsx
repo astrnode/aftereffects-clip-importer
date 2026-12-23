@@ -233,42 +233,29 @@
         return "'" + text.replace(/'/g, "'\"'\"'") + "'";
     }
 
-    function powershellQuote(text) {
-        return "'" + text.replace(/'/g, "''") + "'";
-    }
-
-    function utf16Base64(text) {
-        var bytes = [];
-        for (var i = 0; i < text.length; i++) {
-            var code = text.charCodeAt(i);
-            bytes.push(code & 255, code >> 8);
-        }
-        var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        var encoded = "";
-        for (var j = 0; j < bytes.length; j += 3) {
-            var word = (bytes[j] << 16) | (bytes[j + 1] << 8) | bytes[j + 2];
-            encoded += alphabet.charAt((word >>> 18) & 63) + alphabet.charAt((word >>> 12) & 63) +
-                (j + 1 < bytes.length ? alphabet.charAt((word >>> 6) & 63) : "=") +
-                (j + 2 < bytes.length ? alphabet.charAt(word & 63) : "=");
-        }
-        return encoded;
-    }
-
     function launch(installation, request) {
         var path = request.fsName;
-        var command;
         if (windows) {
-            var args = powershellQuote('--ae-request "' + path + '"');
-            var ps = "try { Start-Process -FilePath " + powershellQuote(installation.binary.fsName) +
-                " -ArgumentList " + args + " -ErrorAction Stop; [Console]::WriteLine('aftereffects-clip-importer-started') } " +
-                "catch { [Console]::WriteLine($_.Exception.Message) }";
-            var powershell = new File(
-                $.getenv("SystemRoot") + "/System32/WindowsPowerShell/v1.0/powershell.exe"
-            );
-            if (!powershell.exists) { throw new Error("Windows PowerShell could not be located."); }
-            command = '"' + powershell.fsName +
-                '" -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ' + utf16Base64(ps);
-        } else if (installation.bundle) {
+            // File.execute launches asynchronously without passing through a command shell.
+            var variable = "AFTEREFFECTS_CLIP_IMPORTER_AE_REQUEST";
+            var previous = $.getenv(variable);
+            try {
+                $.setenv(variable, path);
+                if ($.getenv(variable) !== path) {
+                    throw new Error("After Effects could not set the importer launch request.");
+                }
+                if (!installation.binary.execute()) {
+                    throw new Error("Could not open After Effects Clip Importer." +
+                        (installation.binary.error ? "\n\n" + installation.binary.error : ""));
+                }
+            } finally {
+                $.setenv(variable, previous || "");
+            }
+            return;
+        }
+
+        var command;
+        if (installation.bundle) {
             var open = "/usr/bin/open -n -a " + shellQuote(installation.bundle.fsName) +
                 " --args --ae-request " + shellQuote(path) + " 2>&1 && printf 'aftereffects-clip-importer-started\\n'";
             command = "/bin/sh -c " + shellQuote(open);
