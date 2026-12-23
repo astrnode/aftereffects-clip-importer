@@ -34,6 +34,7 @@ h2 { font-weight: 600; }
 #tracks { display: flex; flex-direction: column; gap: 4px; min-height: 0; padding: 10px; overflow: auto; }
 .track { display: grid; flex: none; grid-template-columns: minmax(120px, 190px) minmax(360px, 1fr); align-items: center; gap: 8px; }
 #status { display: grid; justify-items: center; padding: 8px 12px; max-height: 28vh; overflow: auto; overflow-wrap: anywhere; }
+.import-progress { display: block; width: 100%; height: 6px; margin-top: 8px; accent-color: var(--color-accent); }
 @media (max-width: 900px) {
   .topbar { flex-wrap: wrap; column-gap: 12px; row-gap: 6px; }
   .topbar > :nth-child(2) { order: 1; flex-basis: 100%; }

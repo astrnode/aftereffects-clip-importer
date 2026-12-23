@@ -232,7 +232,8 @@ fn exercise_desktop(app: &AppHandle, destination: &Path) -> Result<()> {
 
     let folder = destination.to_owned();
     let choose = thread::spawn(move || select_path(SAVE, &folder));
-    let receipt: Value = invoke("export_animation", crop)?.deserialize()?;
+    let receipt: Value =
+        invoke("export_animation", json!({"crop": true, "operationId": 1}))?.deserialize()?;
     choose.join().expect("dialog driver")?;
     let script = PathBuf::from(
         receipt["script"]

@@ -20,9 +20,21 @@
     }
 
     var previous = $.global.clipBridgeImporting;
+    var previousProgress = $.global.clipBridgeImportProgress;
     try {
+        var updates = [];
         $.global.clipBridgeImporting = true;
+        $.global.clipBridgeImportProgress = function (message, completed, total) {
+            updates.push({message: message, completed: completed, total: total});
+        };
         $.evalFile(script);
+        check(updates.length === 7, "Expected one progress update per import step.");
+        for (var step = 0; step < updates.length; step++) {
+            check(updates[step].completed === step && updates[step].total === updates.length,
+                "Expected monotonic progress for all import steps.");
+        }
+        check(updates[3].message === "Importing footage 1/1", "Expected footage import progress.");
+        check(updates[4].message === "Creating exposure layers 1/2", "Expected layer assembly progress.");
         var cut = null;
         for (var i = 1; i <= app.project.numItems; i++) {
             var item = app.project.item(i);
@@ -57,5 +69,6 @@
         throw error;
     } finally {
         $.global.clipBridgeImporting = previous;
+        $.global.clipBridgeImportProgress = previousProgress;
     }
 })();
