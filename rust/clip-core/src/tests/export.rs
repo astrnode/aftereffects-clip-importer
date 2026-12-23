@@ -39,7 +39,25 @@ fn package_keeps_empty_tracks_and_writes_portable_unicode_javascript() -> Result
     document.metadata.tracks.push(empty_track);
     let folder = tempfile::tempdir()?;
     let destination = folder.path().join("package");
-    let result = export_package(Arc::new(document), &destination, false)?;
+    let mut progress = Vec::new();
+    let result = export_package_with_progress(Arc::new(document), &destination, false, |update| {
+        progress.push(update)
+    })?;
+    assert_eq!(progress.first().unwrap().completed, 0);
+    assert_eq!(progress.last().unwrap().completed, result.count + 4);
+    assert!(
+        progress
+            .windows(2)
+            .all(|pair| pair[0].completed < pair[1].completed)
+    );
+    assert!(
+        progress
+            .iter()
+            .all(|update| update.total == result.count + 4)
+    );
+    assert!(progress.iter().any(
+        |update| update.message == format!("Exporting image {}/{}", result.count, result.count)
+    ));
     let script = fs::read_to_string(result.script)?;
     assert!(script.contains(r"\u7d75\ud83c\udf9e"));
     let manifest: serde_json::Value =

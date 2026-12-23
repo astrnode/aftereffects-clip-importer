@@ -102,6 +102,12 @@ impl<'a> From<&'a Metadata> for Timing<'a> {
     }
 }
 
+pub struct ExportProgress {
+    pub message: String,
+    pub completed: usize,
+    pub total: usize,
+}
+
 #[derive(Serialize)]
 pub struct ExportResult {
     pub script: PathBuf,
@@ -221,6 +227,30 @@ pub fn export_package(
     destination: &Path,
     crop: bool,
 ) -> Result<ExportResult> {
+    export_package_with_progress(document, destination, crop, |_| {})
+}
+
+pub fn export_package_with_progress(
+    document: Arc<Document>,
+    destination: &Path,
+    crop: bool,
+    mut progress: impl FnMut(ExportProgress),
+) -> Result<ExportResult> {
+    let drawings: usize = document
+        .metadata
+        .tracks
+        .iter()
+        .map(|track| track.cels.len())
+        .sum();
+    let total = drawings + 4;
+    let mut report = |message: String, completed| {
+        progress(ExportProgress {
+            message,
+            completed,
+            total,
+        })
+    };
+    report("Preparing full-resolution drawings".to_owned(), 0);
     let camera = document.camera.as_ref();
     let mut renderer = match camera {
         // Native camera renders can reveal artwork beyond the saved canvas.
@@ -258,6 +288,10 @@ pub fn export_package(
                 };
                 let filename = format!("{}.png", unique(stem, cel.id, &mut filenames));
                 let file = format!("footage/{group}/{filename}");
+                report(
+                    format!("Exporting image {}/{}", count + 1, drawings),
+                    count + 1,
+                );
                 let image = renderer.asset(cel.id)?;
                 write_png(&image, BufWriter::new(File::create(root.join(&file))?))?;
                 entry.cels.push(ExportCel {
@@ -269,6 +303,7 @@ pub fn export_package(
             }
             tracks.push(entry);
         }
+        report("Writing the animation manifest".to_owned(), drawings + 1);
         let manifest = Manifest {
             version: 1,
             size: renderer.size(),
@@ -280,6 +315,10 @@ pub fn export_package(
         };
         let file = BufWriter::new(File::create(root.join("manifest.json"))?);
         serde_json::to_writer_pretty(file, &manifest)?;
+        report(
+            "Generating the After Effects import script".to_owned(),
+            drawings + 2,
+        );
         let json = serde_json::to_string(&manifest)?;
         let mut javascript = String::with_capacity(json.len());
         for character in json.chars() {
@@ -299,8 +338,10 @@ pub fn export_package(
             root.join(IMPORT_SCRIPT),
             TEMPLATE.replacen("/*__CLIP_BRIDGE_DATA__*/ null", &javascript, 1),
         )?;
+        report("Saving the exported package".to_owned(), drawings + 3);
         Ok(())
     })?;
+    report("Export package saved".to_owned(), total);
     Ok(ExportResult {
         script: std::path::absolute(destination.join(IMPORT_SCRIPT))?,
         count,

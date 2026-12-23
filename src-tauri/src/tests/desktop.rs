@@ -136,21 +136,170 @@ fn desktop_export_keeps_the_package_if_the_handoff_fails() -> Result<()> {
     let document = Arc::new(Document::open(FIXTURE, None)?);
 
     fs::write(&result, b"existing")?;
-    let receipt = export_to(&desktop, document.clone(), &destination, true)?;
+    let receipt = export_to(&desktop, document.clone(), &destination, true, |_| {})?;
     assert!(receipt.result.script.is_file());
     assert!(!receipt.sent_to_after_effects);
     assert!(receipt.handoff_error.is_some());
     assert_eq!(fs::read(&result)?, b"existing");
 
     fs::remove_file(&result)?;
-    let receipt = export_to(&desktop, document.clone(), &destination, true)?;
+    let receipt = export_to(&desktop, document.clone(), &destination, true, |_| {})?;
     assert!(receipt.sent_to_after_effects);
     assert!(receipt.handoff_error.is_none());
     assert_ne!(fs::read(&result)?, b"existing");
-    let receipt = export_to(&desktop, document.clone(), &destination, true)?;
+    let receipt = export_to(&desktop, document.clone(), &destination, true, |_| {})?;
     assert!(!receipt.sent_to_after_effects);
     assert!(receipt.handoff_error.is_none());
-    assert!(export_to(&desktop, document, &destination.join("missing"), false).is_err());
+    assert!(
+        export_to(
+            &desktop,
+            document,
+            &destination.join("missing"),
+            false,
+            |_| {}
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn desktop_export_reports_progress_until_after_effects_finishes() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let handoff = folder.path().join("handoff");
+    fs::create_dir(&handoff)?;
+    let request = handoff.join("request.json");
+    let result = handoff.join("result.json");
+    let progress_path = handoff.join("progress.jsonl");
+    serde_json::to_writer(
+        fs::File::create(&request)?,
+        &json!({
+            "version": 1, "result": result, "progress": progress_path,
+            "project": {"name": "Synthetic"},
+        }),
+    )?;
+    let (desktop, _) = launch(
+        [
+            OsString::from("--ae-request"),
+            request.clone().into_os_string(),
+        ]
+        .into_iter(),
+    )?;
+    let destination = folder.path().join("output");
+    fs::create_dir(&destination)?;
+    let document = Arc::new(Document::open(FIXTURE, None)?);
+    let host = std::thread::spawn(move || -> Result<()> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !result.exists() {
+            ensure!(
+                std::time::Instant::now() < deadline,
+                "After Effects did not receive the export"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let ready: Value = serde_json::from_reader(fs::File::open(&result)?)?;
+        assert_eq!(ready["status"], "ready");
+        fs::remove_file(result)?;
+        fs::remove_file(request)?;
+        fs::write(
+            progress_path,
+            concat!(
+                "{\"status\":\"progress\",\"message\":\"Creating composition\",\"completed\":0,\"total\":4}\n",
+                "{\"status\":\"progress\",\"message\":\"Importing footage 1/2\",\"completed\":2,\"total\":4}\n",
+                "{\"status\":\"complete\"}\n",
+            ),
+        )?;
+        Ok(())
+    });
+    let mut updates = Vec::new();
+    let receipt = export_to(&desktop, document, &destination, false, |progress| {
+        updates.push(progress)
+    })?;
+    host.join().expect("simulated After Effects")?;
+    assert!(receipt.sent_to_after_effects);
+    assert!(matches!(
+        receipt.import_status,
+        Some(ImportUpdate::Complete)
+    ));
+    assert!(receipt.result.script.exists());
+    assert!(
+        updates
+            .iter()
+            .any(|update| update.message.starts_with("Exporting image"))
+    );
+    assert!(
+        updates
+            .iter()
+            .any(|update| update.message == "Importing footage 1/2")
+    );
+    assert!(
+        updates
+            .windows(2)
+            .all(|pair| pair[0].percent <= pair[1].percent)
+    );
+    assert!(updates.iter().all(|update| update.percent < 100));
+    assert!(!handoff.exists());
+    Ok(())
+}
+
+#[test]
+fn handoff_validates_progress_paths_and_cleans_owned_progress_on_exit() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let request = folder.path().join("request.json");
+    let result = folder.path().join("result.json");
+    let progress = folder.path().join("progress.jsonl");
+    let mut payload = json!({
+        "version": 1, "result": result, "progress": folder.path().join("unexpected.jsonl"),
+        "project": {"name": "Synthetic"},
+    });
+    serde_json::to_writer(fs::File::create(&request)?, &payload)?;
+    assert!(Handoff::open(&request).is_err());
+
+    payload["progress"] = serde_json::to_value(&progress)?;
+    serde_json::to_writer(fs::File::create(&request)?, &payload)?;
+    let mut handoff = Handoff::open(&request)?;
+    let _file = ImportProgressFile::create(progress.clone())?;
+    handoff.owns_progress_file = true;
+    handoff.reply(
+        "ready",
+        Some(&folder.path().join("Import into After Effects.jsx")),
+        None,
+    )?;
+    let active = Mutex::new(Some(handoff));
+    finish_app(&active, tauri::RunEvent::Exit);
+    assert!(!progress.exists());
+    assert!(result.exists());
+    Ok(())
+}
+
+#[test]
+fn desktop_export_still_sends_the_package_if_progress_cannot_be_created() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let request = folder.path().join("request.json");
+    let result = folder.path().join("result.json");
+    let progress = folder.path().join("progress.jsonl");
+    serde_json::to_writer(
+        fs::File::create(&request)?,
+        &json!({
+            "version": 1, "result": result, "progress": progress,
+            "project": {"name": "Synthetic"},
+        }),
+    )?;
+    fs::write(&progress, "existing")?;
+    let (desktop, _) =
+        launch([OsString::from("--ae-request"), request.into_os_string()].into_iter())?;
+    let document = Arc::new(Document::open(FIXTURE, None)?);
+    let destination = folder.path().join("output");
+    fs::create_dir(&destination)?;
+    let receipt = export_to(&desktop, document, &destination, false, |_| {})?;
+    assert!(receipt.sent_to_after_effects);
+    assert!(matches!(
+        receipt.import_status,
+        Some(ImportUpdate::Deferred { .. })
+    ));
+    assert!(receipt.result.script.exists());
+    finish_app(&desktop.handoff, tauri::RunEvent::Exit);
+    assert_eq!(fs::read_to_string(progress)?, "existing");
     Ok(())
 }
 

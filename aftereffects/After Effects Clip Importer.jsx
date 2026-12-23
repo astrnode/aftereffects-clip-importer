@@ -91,22 +91,52 @@
         endPolling(job);
         job.request.remove();
         if (job.result.exists) { job.result.remove(); }
-        job.directory.remove();
+        // Keep the directory while the importer is reading the progress stream.
+        if (!job.progress || !job.progress.exists) { job.directory.remove(); }
+    }
+
+    function reportProgress(job, status, message, completed, total) {
+        if (!job.progress || !job.progress.exists) { return; }
+        var record = '{"status":' + jsonString(status);
+        if (message !== undefined) { record += ',"message":' + jsonString(message); }
+        if (status === "progress") { record += ',"completed":' + completed + ',"total":' + total; }
+        record += '}';
+        // The importer owns this file. A closed importer may remove it during the import.
+        try {
+            if (!job.progress.open("e")) { return; }
+            try {
+                job.progress.encoding = "UTF-8";
+                job.progress.lineFeed = "Unix";
+                if (job.progress.seek(0, 2)) { job.progress.writeln(record); }
+            } finally { job.progress.close(); }
+        } catch (ignored) { /* Progress must never interrupt an import. */ }
     }
 
     function importResult(job) {
         var previous = $.global.clipBridgeImporting;
+        var previousProgress = $.global.clipBridgeImportProgress;
+        var lastUpdate = 0;
         $.global.clipBridgeImporting = true;
+        $.global.clipBridgeImportProgress = function (message, completed, total) {
+            var now = new Date().getTime();
+            if (completed === 0 || now - lastUpdate >= 75 || completed === total - 1) {
+                reportProgress(job, "progress", message, completed, total);
+                lastUpdate = now;
+            }
+        };
         try {
             $.evalFile(job.script);
+            reportProgress(job, "complete");
             state.job = null;
             try { app.activate(); } catch (ignored) {}
         } catch (error) {
+            reportProgress(job, "error", error.message || error.toString());
             alert("After Effects could not import the package.\n\n" + (error.message || error.toString()) +
                 "\n\nYou can run the exported script manually from File > Scripts > Run Script File:\n" +
                 job.script.fsName, section);
         } finally {
             $.global.clipBridgeImporting = previous;
+            $.global.clipBridgeImportProgress = previousProgress;
         }
     }
 
@@ -156,6 +186,7 @@
             if (reply.status !== "ready") { throw new Error("After Effects Clip Importer returned an unknown status."); }
             job.script = readyScript(reply);
         } catch (error) {
+            reportProgress(job, "error", error.message || error.toString());
             cleanup(job);
             state.job = null;
             alert(error.message, section);
@@ -166,6 +197,8 @@
             importResult(job);
             return;
         }
+        reportProgress(job, "deferred", "The package is ready. Return to " + job.name +
+            " in After Effects and run the launcher again to finish importing.");
         if (confirm("The After Effects project changed while After Effects Clip Importer was open. " +
             "The package is ready. Return to " + job.name + " and run After Effects Clip Importer again to retry, " +
             "or run the exported script manually from File > Scripts > Run Script File.\n\n" +
@@ -298,6 +331,7 @@
             directory: directory,
             request: new File(directory.fsName + "/request.json"),
             result: new File(directory.fsName + "/result.json"),
+            progress: new File(directory.fsName + "/progress.jsonl"),
             project: project,
             root: project.rootFolder,
             projectPath: path,
@@ -305,6 +339,7 @@
         };
         try {
             var payload = '{"version":1,"result":' + jsonString(job.result.fsName) +
+                ',"progress":' + jsonString(job.progress.fsName) +
                 ',"project":{"name":' + jsonString(job.name) + ',"path":' +
                 (path === null ? "null" : jsonString(path)) + "}}";
             job.request.encoding = "UTF-8";

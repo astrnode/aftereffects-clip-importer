@@ -138,7 +138,15 @@ export function Viewer({
       </main>
       <footer className="bottom-bar" hidden={!clip && !message.text}>
         <div id="status" hidden={!message.text}>
-          {message.text && <Notification title={message.text} urgent={message.error} onDismiss={actions.dismissMessage} />}
+          {message.text && (
+            <Notification
+              title={message.percent == null ? message.text : `${message.text} · ${message.percent}%`}
+              urgent={message.error}
+              onDismiss={message.percent != null && message.percent < 100 ? undefined : actions.dismissMessage}
+            >
+              {message.percent != null && <progress className="import-progress" max={100} value={message.percent} aria-label="Import or export progress" />}
+            </Notification>
+          )}
         </div>
         {clip && (
           <div className="transport">
