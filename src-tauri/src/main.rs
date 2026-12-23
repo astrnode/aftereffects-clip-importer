@@ -1,7 +1,4 @@
-#![cfg_attr(
-    all(not(debug_assertions), target_os = "windows"),
-    windows_subsystem = "windows"
-)]
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 use anyhow::{Context, Result, ensure};
 use clip_core::{
@@ -431,7 +428,19 @@ fn launch(mut args: impl Iterator<Item = OsString>) -> Result<(Desktop, Option<S
 }
 
 fn main() {
-    let (desktop, startup_error) = match launch(std::env::args_os().skip(1)) {
+    let args = std::env::args_os().skip(1);
+    #[cfg(target_os = "windows")]
+    let args = {
+        let mut args = args.collect::<Vec<_>>();
+        if args.is_empty()
+            && let Some(request) = std::env::var_os("AFTEREFFECTS_CLIP_IMPORTER_AE_REQUEST")
+                .filter(|path| !path.is_empty())
+        {
+            args.extend([OsString::from("--ae-request"), request]);
+        }
+        args.into_iter()
+    };
+    let (desktop, startup_error) = match launch(args) {
         Ok(context) => context,
         Err(error) => (Desktop::default(), Some(message(error))),
     };
