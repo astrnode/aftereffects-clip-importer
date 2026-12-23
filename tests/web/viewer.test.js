@@ -160,10 +160,51 @@ describe("desktop viewer", () => {
     expect(byId("import-target").textContent).toContain("Example.aep");
     await change("viewport", "Output crop");
     await click(byId("export"));
-    await vi.waitFor(() => expect(statusText()).toBe("Sent 2 drawings to Example.aep."));
-    expect(invoke).toHaveBeenCalledWith("export_animation", { crop: true });
+    await vi.waitFor(() => expect(statusText()).toBe("Sent 2 drawings to Example.aep. · 100%"));
+    expect(invoke).toHaveBeenCalledWith("export_animation", { crop: true, operationId: 1 });
     expect(byId("export").textContent).toBe("Export for After Effects");
     expect(byId("import-target").hidden).toBe(true);
+  });
+
+  it("shows actual export and import progress until the composition is complete", async () => {
+    let complete;
+    const operation = new Promise(resolve => { complete = resolve; });
+    const { events, invoke } = await startDesktop({ document: clip(), project: "Example.aep", handlers: {
+      export_animation: () => operation,
+    } });
+    await click(byId("export"));
+    expect(statusText()).toBe("Choose where to save the exported drawings · 0%");
+    expect(byId("export").disabled).toBe(true);
+    const onProgress = events.get("export-progress");
+    await act(async () => onProgress({ payload: { operationId: 1, message: "Exporting image 1/4", percent: 16 } }));
+    expect(statusText()).toBe("Exporting image 1/4 · 16%");
+    expect(screen.getByRole("progressbar").getAttribute("value")).toBe("16");
+    expect(screen.queryByRole("button", { name: "Dismiss notification" })).toBeNull();
+    await act(async () => onProgress({ payload: { operationId: 1, message: "Importing footage 2/4", percent: 84 } }));
+    expect(statusText()).toBe("Importing footage 2/4 · 84%");
+    await act(async () => onProgress({ payload: { operationId: 2, message: "Unrelated operation", percent: 95 } }));
+    expect(statusText()).toBe("Importing footage 2/4 · 84%");
+    await act(async () => complete({ count: 4, sentToAfterEffects: true, importStatus: { status: "complete" } }));
+    expect(statusText()).toBe("Imported 4 drawings into Example.aep. · 100%");
+    expect(byId("export").disabled).toBe(false);
+    expect(invoke).toHaveBeenCalledWith("export_animation", { crop: false, operationId: 1 });
+    await act(async () => onProgress({ payload: { operationId: 1, message: "Late update", percent: 90 } }));
+    expect(statusText()).toBe("Imported 4 drawings into Example.aep. · 100%");
+    await click(screen.getByRole("button", { name: "Dismiss notification" }));
+    expect(byId("status").hidden).toBe(true);
+  });
+
+  it.each([
+    { status: "deferred", message: "Return to the original project.", urgent: false },
+    { status: "error", message: "Could not create composition.", urgent: true },
+  ])("does not claim import completion when After Effects reports $status", async ({ status, message, urgent }) => {
+    await startDesktop({ document: clip(), project: "Example.aep", handlers: {
+      export_animation: () => ({ count: 3, sentToAfterEffects: true, script: "/out/Import into After Effects.jsx", importStatus: { status, message } }),
+    } });
+    await click(byId("export"));
+    expect(statusText()).toContain(message);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(Boolean(byId("status").querySelector('[role="alert"]'))).toBe(urgent);
   });
 
   it("reports unsupported files and shows the saved script if the handoff fails", async () => {

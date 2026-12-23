@@ -68,7 +68,7 @@ jobs:
             rust-targets: x86_64-pc-windows-msvc
             bundles: nsis
             assets: target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
-          - runner: macos-15
+          - runner: macos-26
             target: universal-apple-darwin
             rust-targets: aarch64-apple-darwin x86_64-apple-darwin
             bundles: dmg

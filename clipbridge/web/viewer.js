@@ -25,7 +25,9 @@ let view = "0";
 let views = [];
 let hiddenTracks = false;
 let dragging = false;
-let notice = { text: "", error: false };
+let notice = { text: "", error: false, percent: null };
+let exportOperation = 0;
+let activeExport = null;
 
 function render() {
   root.render(React.createElement(Viewer, {
@@ -54,8 +56,8 @@ async function request(path, options = {}) {
   return response;
 }
 
-function message(text, error = false) {
-  notice = { text, error };
+function message(text, error = false, percent = null) {
+  notice = { text, error, percent };
   render();
 }
 
@@ -190,7 +192,7 @@ async function drawPreview() {
     pictureOutline = outline;
     render();
   } catch (error) {
-    if (renderId === latest) message(error?.message ?? String(error), true);
+    if (renderId === latest && activeExport === null) message(error?.message ?? String(error), true);
   } finally {
     rendering = false;
     if (renderId !== latest) void drawPreview();
@@ -250,6 +252,11 @@ function rejectFiles() {
 }
 
 if (desktop) {
+  desktop.event.listen("export-progress", ({payload}) => {
+    if (activeExport !== null && payload.operationId === activeExport) {
+      message(payload.message, false, payload.percent);
+    }
+  });
   desktop.event.listen("clip-drag", event => setDragging(event.payload));
   desktop.event.listen("clip-drop", event => {
     setDragging(false);
@@ -288,23 +295,39 @@ async function selectTimeline(value) {
 }
 
 async function exportAnimation() {
+  if (busy || !clip) return;
   pause();
   lock(true);
-  message("Rendering full-resolution drawings…");
+  if (desktop) {
+    activeExport = ++exportOperation;
+    message("Choose where to save the exported drawings", false, 0);
+  } else {
+    message("Rendering full-resolution drawings…");
+  }
   try {
     if (desktop) {
-      const receipt = await desktop.core.invoke("export_animation", {crop: view === "1"});
+      const receipt = await desktop.core.invoke("export_animation", {crop: view === "1", operationId: activeExport});
       if (!receipt) {
         message("");
         return;
       }
+      const saved = "Run the saved script from After Effects. " + receipt.script;
       if (receipt.sentToAfterEffects) {
-        message(`Sent ${receipt.count} drawings to ${afterEffectsProject}.`);
+        const status = receipt.importStatus;
+        if (status?.status === "complete") {
+          message(`Imported ${receipt.count} drawings into ${afterEffectsProject}.`, false, 100);
+        } else if (status?.status === "error") {
+          message(status.message + " " + saved, true);
+        } else if (status?.status === "deferred") {
+          message(status.message);
+        } else {
+          message(`Sent ${receipt.count} drawings to ${afterEffectsProject}.`, false, 100);
+        }
         afterEffectsProject = null;
         render();
       } else {
-        const saved = "Run the saved script from After Effects. " + receipt.script;
-        message(receipt.handoffError ? receipt.handoffError + " " + saved : saved, Boolean(receipt.handoffError));
+        message(receipt.handoffError ? receipt.handoffError + " " + saved : saved,
+          Boolean(receipt.handoffError), receipt.handoffError ? null : 100);
       }
       return;
     }
@@ -319,6 +342,7 @@ async function exportAnimation() {
   } catch (error) {
     message(error?.message ?? String(error), true);
   } finally {
+    activeExport = null;
     lock(false);
   }
 }

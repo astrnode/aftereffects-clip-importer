@@ -1,12 +1,13 @@
-#![cfg_attr(
-    all(not(debug_assertions), target_os = "windows"),
-    windows_subsystem = "windows"
-)]
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 use anyhow::{Context, Result, ensure};
 use clip_core::{
-    Document, ExportResult, Metadata, Renderer, export_package, suggested_destination, write_png,
+    Document, ExportResult, Metadata, Renderer, export_package_with_progress,
+    suggested_destination, write_png,
 };
+use import_progress::{ImportProgressFile, ImportUpdate, ProgressMessage};
+
+mod import_progress;
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsString,
@@ -14,6 +15,7 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::Duration,
 };
 use tauri::{AppHandle, Emitter, State, WebviewWindow, WindowEvent, ipc::Response};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
@@ -27,6 +29,7 @@ const FOLDER_ACCESS_HELP: &str = "";
 struct RequestFile {
     version: u32,
     result: PathBuf,
+    progress: Option<PathBuf>,
     project: Project,
 }
 
@@ -49,6 +52,7 @@ struct Reply<'a> {
 struct Handoff {
     request: RequestFile,
     finished: bool,
+    owns_progress_file: bool,
 }
 
 impl Handoff {
@@ -75,12 +79,23 @@ impl Handoff {
                     .is_some_and(|name| name == "result.json"),
             "Invalid After Effects launch request."
         );
+        if let Some(progress) = &request.progress {
+            ensure!(
+                progress.is_absolute()
+                    && progress.parent() == path.parent()
+                    && progress
+                        .file_name()
+                        .is_some_and(|name| name == "progress.jsonl"),
+                "Invalid After Effects progress path."
+            );
+        }
         if let Some(project) = &request.project.path {
             ensure!(project.is_absolute(), "Invalid After Effects project path.");
         }
         Ok(Self {
             request,
             finished: false,
+            owns_progress_file: false,
         })
     }
 
@@ -194,6 +209,15 @@ struct ExportReceipt {
     result: ExportResult,
     sent_to_after_effects: bool,
     handoff_error: Option<String>,
+    import_status: Option<ImportUpdate>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProgressEvent {
+    operation_id: u64,
+    #[serde(flatten)]
+    progress: ProgressMessage,
 }
 
 fn message(error: impl std::fmt::Display) -> String {
@@ -325,6 +349,7 @@ async fn camera_outline(
 #[tauri::command]
 async fn export_animation(
     crop: bool,
+    operation_id: Option<u64>,
     desktop: State<'_, Desktop>,
     app: AppHandle,
     window: WebviewWindow,
@@ -350,7 +375,18 @@ async fn export_animation(
         let Some(parent) = picker.blocking_pick_folder() else {
             return Ok(None);
         };
-        export_to(&desktop, document, &parent.into_path()?, crop).map(Some)
+        export_to(&desktop, document, &parent.into_path()?, crop, |progress| {
+            if let Some(operation_id) = operation_id {
+                let _ = window.emit(
+                    "export-progress",
+                    ProgressEvent {
+                        operation_id,
+                        progress,
+                    },
+                );
+            }
+        })
+        .map(Some)
     })
     .await
 }
@@ -360,16 +396,49 @@ fn export_to(
     document: Arc<Document>,
     parent: &Path,
     crop: bool,
+    mut progress: impl FnMut(ProgressMessage),
 ) -> Result<ExportReceipt> {
+    let (has_handoff, tracks_import) = {
+        let active = desktop
+            .handoff
+            .lock()
+            .map_err(|_| anyhow::anyhow!("After Effects handoff is unavailable."))?;
+        let active = active.as_ref().filter(|handoff| !handoff.finished);
+        (
+            active.is_some(),
+            active.is_some_and(|handoff| handoff.request.progress.is_some()),
+        )
+    };
+    let handoff_units = usize::from(has_handoff);
+    // The import validates and imports each drawing, builds each exposure and track,
+    // then creates and opens the composition. Count the work rather than elapsed time.
+    let import_units = if tracks_import {
+        2 + document
+            .metadata
+            .tracks
+            .iter()
+            .map(|track| 2 * track.cels.len() + track.exposures.len() + 1)
+            .sum::<usize>()
+    } else {
+        0
+    };
+    let mut export_units = 0;
     let destination = suggested_destination(parent, &document.metadata.name);
-    let result = export_package(document, &destination, crop).map_err(|error| {
+    let result = export_package_with_progress(document, &destination, crop, |update| {
+        export_units = update.total;
+        progress(ProgressMessage::new(update.message, update.completed,
+            update.total + handoff_units + import_units));
+    }).map_err(|error| {
         explain_permission(error, format!(
             "Access was denied while exporting to {}. Choose a folder you can write to and retry.{FOLDER_ACCESS_HELP}",
             destination.display()
         ))
     })?;
+    let total = export_units + handoff_units + import_units;
     let mut sent_to_after_effects = false;
     let mut handoff_error = None;
+    let mut import_status = None;
+    let mut progress_file = None;
     if let Some(handoff) = desktop
         .handoff
         .lock()
@@ -377,6 +446,26 @@ fn export_to(
         .as_mut()
         .filter(|handoff| !handoff.finished)
     {
+        progress(ProgressMessage::new(
+            "Sending the package to After Effects".to_owned(),
+            export_units,
+            total,
+        ));
+        if let Some(path) = &handoff.request.progress {
+            match ImportProgressFile::create(path.clone()) {
+                Ok(file) => {
+                    handoff.owns_progress_file = true;
+                    progress_file = Some(file);
+                }
+                Err(error) => {
+                    import_status = Some(ImportUpdate::Deferred {
+                        message: format!(
+                            "Check After Effects for the import result. Progress could not be tracked: {error:#}"
+                        ),
+                    })
+                }
+            }
+        }
         match handoff.reply("ready", Some(&result.script), None) {
             Ok(()) => sent_to_after_effects = true,
             Err(error) => {
@@ -391,10 +480,30 @@ fn export_to(
             }
         }
     }
+    // The handoff mutex has been released; After Effects can import while the UI stays responsive.
+    if sent_to_after_effects {
+        if let Some(file) = progress_file {
+            let base = export_units + handoff_units;
+            progress(ProgressMessage::new(
+                "Waiting for After Effects to begin importing".to_owned(),
+                base,
+                total,
+            ));
+            import_status = Some(file.wait(Duration::from_secs(120), |message, completed, steps| {
+                let completed = completed.min(steps).saturating_mul(import_units) / steps.max(1);
+                progress(ProgressMessage::new(message, base + completed, total));
+            }).unwrap_or_else(|error| ImportUpdate::Deferred {
+                message: format!("Check After Effects for the import result. Progress could not be tracked: {error:#}"),
+            }));
+        }
+    } else {
+        import_status = None;
+    }
     Ok(ExportReceipt {
         result,
         sent_to_after_effects,
         handoff_error,
+        import_status,
     })
 }
 
@@ -431,7 +540,19 @@ fn launch(mut args: impl Iterator<Item = OsString>) -> Result<(Desktop, Option<S
 }
 
 fn main() {
-    let (desktop, startup_error) = match launch(std::env::args_os().skip(1)) {
+    let args = std::env::args_os().skip(1);
+    #[cfg(target_os = "windows")]
+    let args = {
+        let mut args = args.collect::<Vec<_>>();
+        if args.is_empty()
+            && let Some(request) = std::env::var_os("AFTEREFFECTS_CLIP_IMPORTER_AE_REQUEST")
+                .filter(|path| !path.is_empty())
+        {
+            args.extend([OsString::from("--ae-request"), request]);
+        }
+        args.into_iter()
+    };
+    let (desktop, startup_error) = match launch(args) {
         Ok(context) => context,
         Err(error) => (Desktop::default(), Some(message(error))),
     };
@@ -496,6 +617,12 @@ fn forward_window_event(window: &tauri::Window, event: &WindowEvent) {
 fn finish_app(handoff: &Mutex<Option<Handoff>>, event: tauri::RunEvent) {
     if matches!(event, tauri::RunEvent::Exit) {
         cancel_handoff(handoff);
+        if let Ok(active) = handoff.lock()
+            && let Some(active) = active.as_ref().filter(|active| active.owns_progress_file)
+            && let Some(path) = &active.request.progress
+        {
+            ImportProgressFile::cleanup(path);
+        }
     }
 }
 

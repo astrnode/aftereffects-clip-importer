@@ -91,22 +91,52 @@
         endPolling(job);
         job.request.remove();
         if (job.result.exists) { job.result.remove(); }
-        job.directory.remove();
+        // Keep the directory while the importer is reading the progress stream.
+        if (!job.progress || !job.progress.exists) { job.directory.remove(); }
+    }
+
+    function reportProgress(job, status, message, completed, total) {
+        if (!job.progress || !job.progress.exists) { return; }
+        var record = '{"status":' + jsonString(status);
+        if (message !== undefined) { record += ',"message":' + jsonString(message); }
+        if (status === "progress") { record += ',"completed":' + completed + ',"total":' + total; }
+        record += '}';
+        // The importer owns this file. A closed importer may remove it during the import.
+        try {
+            if (!job.progress.open("e")) { return; }
+            try {
+                job.progress.encoding = "UTF-8";
+                job.progress.lineFeed = "Unix";
+                if (job.progress.seek(0, 2)) { job.progress.writeln(record); }
+            } finally { job.progress.close(); }
+        } catch (ignored) { /* Progress must never interrupt an import. */ }
     }
 
     function importResult(job) {
         var previous = $.global.clipBridgeImporting;
+        var previousProgress = $.global.clipBridgeImportProgress;
+        var lastUpdate = 0;
         $.global.clipBridgeImporting = true;
+        $.global.clipBridgeImportProgress = function (message, completed, total) {
+            var now = new Date().getTime();
+            if (completed === 0 || now - lastUpdate >= 75 || completed === total - 1) {
+                reportProgress(job, "progress", message, completed, total);
+                lastUpdate = now;
+            }
+        };
         try {
             $.evalFile(job.script);
+            reportProgress(job, "complete");
             state.job = null;
             try { app.activate(); } catch (ignored) {}
         } catch (error) {
+            reportProgress(job, "error", error.message || error.toString());
             alert("After Effects could not import the package.\n\n" + (error.message || error.toString()) +
                 "\n\nYou can run the exported script manually from File > Scripts > Run Script File:\n" +
                 job.script.fsName, section);
         } finally {
             $.global.clipBridgeImporting = previous;
+            $.global.clipBridgeImportProgress = previousProgress;
         }
     }
 
@@ -156,6 +186,7 @@
             if (reply.status !== "ready") { throw new Error("After Effects Clip Importer returned an unknown status."); }
             job.script = readyScript(reply);
         } catch (error) {
+            reportProgress(job, "error", error.message || error.toString());
             cleanup(job);
             state.job = null;
             alert(error.message, section);
@@ -166,6 +197,8 @@
             importResult(job);
             return;
         }
+        reportProgress(job, "deferred", "The package is ready. Return to " + job.name +
+            " in After Effects and run the launcher again to finish importing.");
         if (confirm("The After Effects project changed while After Effects Clip Importer was open. " +
             "The package is ready. Return to " + job.name + " and run After Effects Clip Importer again to retry, " +
             "or run the exported script manually from File > Scripts > Run Script File.\n\n" +
@@ -233,42 +266,29 @@
         return "'" + text.replace(/'/g, "'\"'\"'") + "'";
     }
 
-    function powershellQuote(text) {
-        return "'" + text.replace(/'/g, "''") + "'";
-    }
-
-    function utf16Base64(text) {
-        var bytes = [];
-        for (var i = 0; i < text.length; i++) {
-            var code = text.charCodeAt(i);
-            bytes.push(code & 255, code >> 8);
-        }
-        var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        var encoded = "";
-        for (var j = 0; j < bytes.length; j += 3) {
-            var word = (bytes[j] << 16) | (bytes[j + 1] << 8) | bytes[j + 2];
-            encoded += alphabet.charAt((word >>> 18) & 63) + alphabet.charAt((word >>> 12) & 63) +
-                (j + 1 < bytes.length ? alphabet.charAt((word >>> 6) & 63) : "=") +
-                (j + 2 < bytes.length ? alphabet.charAt(word & 63) : "=");
-        }
-        return encoded;
-    }
-
     function launch(installation, request) {
         var path = request.fsName;
-        var command;
         if (windows) {
-            var args = powershellQuote('--ae-request "' + path + '"');
-            var ps = "try { Start-Process -FilePath " + powershellQuote(installation.binary.fsName) +
-                " -ArgumentList " + args + " -ErrorAction Stop; [Console]::WriteLine('aftereffects-clip-importer-started') } " +
-                "catch { [Console]::WriteLine($_.Exception.Message) }";
-            var powershell = new File(
-                $.getenv("SystemRoot") + "/System32/WindowsPowerShell/v1.0/powershell.exe"
-            );
-            if (!powershell.exists) { throw new Error("Windows PowerShell could not be located."); }
-            command = '"' + powershell.fsName +
-                '" -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ' + utf16Base64(ps);
-        } else if (installation.bundle) {
+            // File.execute launches asynchronously without passing through a command shell.
+            var variable = "AFTEREFFECTS_CLIP_IMPORTER_AE_REQUEST";
+            var previous = $.getenv(variable);
+            try {
+                $.setenv(variable, path);
+                if ($.getenv(variable) !== path) {
+                    throw new Error("After Effects could not set the importer launch request.");
+                }
+                if (!installation.binary.execute()) {
+                    throw new Error("Could not open After Effects Clip Importer." +
+                        (installation.binary.error ? "\n\n" + installation.binary.error : ""));
+                }
+            } finally {
+                $.setenv(variable, previous || "");
+            }
+            return;
+        }
+
+        var command;
+        if (installation.bundle) {
             var open = "/usr/bin/open -n -a " + shellQuote(installation.bundle.fsName) +
                 " --args --ae-request " + shellQuote(path) + " 2>&1 && printf 'aftereffects-clip-importer-started\\n'";
             command = "/bin/sh -c " + shellQuote(open);
@@ -311,6 +331,7 @@
             directory: directory,
             request: new File(directory.fsName + "/request.json"),
             result: new File(directory.fsName + "/result.json"),
+            progress: new File(directory.fsName + "/progress.jsonl"),
             project: project,
             root: project.rootFolder,
             projectPath: path,
@@ -318,6 +339,7 @@
         };
         try {
             var payload = '{"version":1,"result":' + jsonString(job.result.fsName) +
+                ',"progress":' + jsonString(job.progress.fsName) +
                 ',"project":{"name":' + jsonString(job.name) + ',"path":' +
                 (path === null ? "null" : jsonString(path)) + "}}";
             job.request.encoding = "UTF-8";

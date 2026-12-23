@@ -7,6 +7,19 @@
     var artworkSize = manifest.size;
     var created = [];
     var isBridgeCall = $.global.clipBridgeImporting === true;
+    var reportProgress = isBridgeCall && $.global.clipBridgeImportProgress;
+    var drawingCount = 0;
+    var exposureCount = 0;
+    for (var i = 0; i < manifest.tracks.length; i++) {
+        drawingCount += manifest.tracks[i].cels.length;
+        exposureCount += manifest.tracks[i].exposures.length;
+    }
+    var total = 2 * drawingCount + exposureCount + manifest.tracks.length + 2;
+    var completed = 0;
+    function progress(message) {
+        if (typeof reportProgress === "function") { reportProgress(message, completed, total); }
+        completed++;
+    }
 
     function remember(item) {
         created.push(item);
@@ -17,8 +30,10 @@
         return new File(root.fsName + "/" + cel.file);
     }
 
+    var checked = 0;
     for (var i = 0; i < manifest.tracks.length; i++) {
         for (var j = 0; j < manifest.tracks[i].cels.length; j++) {
+            progress("Checking footage " + (++checked) + "/" + drawingCount);
             var file = sourceFile(manifest.tracks[i].cels[j]);
             if (!file.exists) {
                 var missing = "Missing After Effects Clip Importer footage: " + file.fsName;
@@ -29,6 +44,7 @@
         }
     }
 
+    progress("Creating the composition");
     if (!app.project) { app.newProject(); }
     var project = app.project;
 
@@ -176,8 +192,11 @@
         var books = null;
         var assets = remember(project.items.addFolder("Drawings"));
         assets.parentFolder = folder;
+        var imported = 0;
+        var exposures = 0;
         for (var i = 0; i < manifest.tracks.length; i++) {
             var track = manifest.tracks[i];
+            progress("Preparing track " + (i + 1) + "/" + manifest.tracks.length + " (" + track.name + ")");
             var book = null;
             if (control && track.cameraFixed && !fixedSamples) {
                 var offset = camera.fixedOffset;
@@ -198,6 +217,7 @@
             var footage = {};
             var names = {};
             for (var j = 0; j < track.cels.length; j++) {
+                progress("Importing footage " + (++imported) + "/" + drawingCount);
                 var cel = track.cels[j];
                 var options = new ImportOptions(sourceFile(cel));
                 options.sequence = false;
@@ -210,6 +230,7 @@
                 names[cel.id] = cel.name;
             }
             for (var j = 0; j < track.exposures.length; j++) {
+                progress("Creating exposure layers " + (++exposures) + "/" + exposureCount);
                 var exposure = track.exposures[j];
                 var name = book ? track.name + " - " + names[exposure.cel] : track.name;
                 var layer = addLayer(book || cut, footage[exposure.cel], name, exposure.start, exposure.end);
@@ -226,6 +247,7 @@
                 if (control) { parentArtwork(nested, control, center, canvasCenter, compensation); }
             }
         }
+        progress("Opening the finished composition");
         if (control) { control.moveToBeginning(); }
         cut.time = playhead;
         cut.openInViewer();
