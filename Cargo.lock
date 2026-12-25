@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "aftereffects-clip-importer"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "anyhow",
  "clip-core",
@@ -326,7 +326,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "clip-core"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "anyhow",
  "crc32fast",
