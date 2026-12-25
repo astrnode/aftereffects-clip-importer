@@ -30,6 +30,8 @@ Download the installer for your operating system from the [latest release](https
 3. Follow the installation wizard. You can keep the default installation location.
 4. Once installation is complete, open the Start menu and search for **After Effects Clip Importer** to launch the app.
 
+If WebView2 is missing, setup needs an internet connection to download it from Microsoft.
+
 If Windows displays a security warning when opening the installer or the app, follow the [Windows security warning guide](#windows-security-warning).
 
 ### macOS

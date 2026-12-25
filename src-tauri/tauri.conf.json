@@ -39,6 +39,6 @@
     "targets": ["app", "dmg", "nsis", "deb", "appimage"],
     "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
     "resources": { "../aftereffects/After Effects Clip Importer.jsx": "After Effects/After Effects Clip Importer.jsx" },
-    "windows": { "webviewInstallMode": { "type": "offlineInstaller" } }
+    "windows": { "webviewInstallMode": { "type": "downloadBootstrapper" } }
   }
 }
