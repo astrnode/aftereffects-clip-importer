@@ -35,7 +35,7 @@ On macOS, the build writes the app bundle to `target/release/bundle/macos/`. [Ta
 npm exec --yes --package @tauri-apps/cli@2.12.6 -- tauri build --bundles app
 ```
 
-On Windows, the build writes the installer to `target/release/bundle/nsis/`. It bundles a WebView2 installer for offline installation. [Tauri Windows packaging](https://v2.tauri.app/distribute/windows-installer/)
+On Windows, the build writes the installer to `target/release/bundle/nsis/`. Setup reuses the installed WebView2 runtime or downloads it from Microsoft if it is missing. [Tauri Windows packaging](https://v2.tauri.app/distribute/windows-installer/)
 
 ```sh
 npm exec --yes --package @tauri-apps/cli@2.12.6 -- tauri build --bundles nsis
