@@ -2,8 +2,10 @@ import React from "react";
 import { AppBar } from "@astrnode/astrui/AppBar";
 import { AppLogo } from "@astrnode/astrui/AppLogo";
 import { Button } from "@astrnode/astrui/Button";
+import { ButtonGroup } from "@astrnode/astrui/ButtonGroup";
 import { Checkbox } from "@astrnode/astrui/Checkbox";
 import { Divider } from "@astrnode/astrui/Divider";
+import { Drawer } from "@astrnode/astrui/Drawer";
 import { FileDropzone } from "@astrnode/astrui/FileDropzone";
 import { Notification } from "@astrnode/astrui/Notification";
 import { Select } from "@astrnode/astrui/Select";
@@ -30,8 +32,9 @@ function Choice({ id, label, options, value, disabled, onChange }) {
 
 export function Viewer({
   clip, busy, project, dragging, message, view, views, frame,
-  hiddenTracks, playing, previewURL, camera, actions,
+  hiddenTracks, playing, previewURL, camera, importScope, actions,
 }) {
+  const [settingsOpen, setSettingsOpen] = React.useState(true);
   const options = items => items.map(item => ({ value: String(item.id), label: item.name }));
   const timelines = clip?.timelines.length ? clip.timelines : [{ id: clip?.timelineId, name: clip?.timeline }];
   return (
@@ -42,6 +45,9 @@ export function Viewer({
         actions={
           <div className="actions">
             <Button id="open" variant="outlined" disabled={busy} onClick={actions.chooseFile}>Open .clip</Button>
+            <Button variant="outlined" aria-controls="import-settings" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(!settingsOpen)}>
+              Settings
+            </Button>
             <Button id="export" color="accent" disabled={busy || !clip} onClick={actions.exportAnimation}>
               {project ? "Import as Comp" : "Export for After Effects"}
             </Button>
@@ -63,79 +69,101 @@ export function Viewer({
         actions.load(event.currentTarget.files[0]);
         event.currentTarget.value = "";
       }} />
-      <main className="astrui-scrollbar">
-        {!clip ? (
-          <section id="drop" aria-label="Open a Clip Studio Paint file">
-            <FileDropzone
-              accept=".clip"
-              disabled={busy}
-              dragging={dragging}
-              onBrowse={actions.chooseFile}
-              onFiles={actions.dropFiles}
-              onRejected={actions.rejectFiles}
-            >
-              <strong>Drop a .clip file or choose a file</strong>
-              <span>Preview the animation and export its drawings and timing.</span>
-            </FileDropzone>
-          </section>
-        ) : (
-          <section id="workspace">
-            <Panel className="monitor" aria-label="Animation preview">
-              <div className="monitor-bar">
-                <Choice id="timeline" label="Timeline" options={options(timelines)} value={clip.timelineId} disabled={busy} onChange={actions.selectTimeline} />
-                <Choice id="viewport" label="View" options={views} value={view} disabled={busy} onChange={actions.selectView} />
-              </div>
-              <Divider />
-              <div className="preview-area">
-                <TransparencyPreview
-                  src={previewURL || ""}
-                  alt="CLIP animation frame"
-                  className="preview-image"
-                  imageProps={{ id: "picture", onLoad: actions.drawCameraGuide }}
-                  overlay={<canvas id="camera-guide" aria-hidden="true" hidden={!camera} />}
-                />
-                {dragging && (
-                  <div className="preview-drop-notice">
-                    <Notification title="Drop a .clip file to open it." />
-                  </div>
-                )}
-              </div>
-            </Panel>
+      <div className="viewer-body">
+        <main className="astrui-scrollbar">
+          {!clip ? (
+            <section id="drop" aria-label="Open a Clip Studio Paint file">
+              <FileDropzone
+                accept=".clip"
+                disabled={busy}
+                dragging={dragging}
+                onBrowse={actions.chooseFile}
+                onFiles={actions.dropFiles}
+                onRejected={actions.rejectFiles}
+              >
+                <strong>Drop a .clip file or choose a file</strong>
+                <span>Preview the animation and export its drawings and timing.</span>
+              </FileDropzone>
+            </section>
+          ) : (
+            <section id="workspace">
+              <Panel className="monitor" aria-label="Animation preview">
+                <div className="monitor-bar">
+                  <Choice id="timeline" label="Timeline" options={options(timelines)} value={clip.timelineId} disabled={busy} onChange={actions.selectTimeline} />
+                  <Choice id="viewport" label="View" options={views} value={view} disabled={busy} onChange={actions.selectView} />
+                </div>
+                <Divider />
+                <div className="preview-area">
+                  <TransparencyPreview
+                    src={previewURL || ""}
+                    alt="CLIP animation frame"
+                    className="preview-image"
+                    imageProps={{ id: "picture", onLoad: actions.drawCameraGuide }}
+                    overlay={<canvas id="camera-guide" aria-hidden="true" hidden={!camera} />}
+                  />
+                  {dragging && (
+                    <div className="preview-drop-notice">
+                      <Notification title="Drop a .clip file to open it." />
+                    </div>
+                  )}
+                </div>
+              </Panel>
 
-            <Panel className="timeline-panel" aria-labelledby="exposures-title">
-              <div className="timeline-header">
-                <h2 id="exposures-title">Exposures</h2>
-                <Checkbox id="hidden-tracks" size="small" checked={hiddenTracks} label="Show hidden folders" onChange={(_, checked) => actions.showHiddenTracks(checked)} />
-              </div>
-              <Divider />
-              <div id="tracks" className="astrui-scrollbar">
-                {clip.tracks.filter(track => track.kind === "animation" && (track.visible || hiddenTracks)).map(track => (
-                  <div key={track.id} className="track">
-                    <span className={track.visible ? "track-name" : "track-name track-name-hidden"} title={track.name}>{track.name}</span>
-                    <TimelineTrack
-                      aria-label={track.name + " exposures"}
-                      start={clip.start}
-                      end={clip.end}
-                      segments={track.exposures.map(exposure => {
-                        const cel = track.cels.find(cel => cel.id === exposure.cel);
-                        return {
-                          id: exposure.start,
-                          start: exposure.start,
-                          end: exposure.end,
-                          label: cel.name,
-                          description: `${track.name} ${cel.name} · frames ${exposure.start}–${exposure.end - 1} · ${exposure.end - exposure.start} frames`,
-                          active: frame >= exposure.start && frame < exposure.end,
-                        };
-                      })}
-                      onSegmentClick={segment => actions.scrub(segment.start)}
-                    />
-                  </div>
-                ))}
-              </div>
-            </Panel>
+              <Panel className="timeline-panel" aria-labelledby="exposures-title">
+                <div className="timeline-header">
+                  <h2 id="exposures-title">Exposures</h2>
+                  <Checkbox id="hidden-tracks" size="small" checked={hiddenTracks} label="Show hidden folders" onChange={(_, checked) => actions.showHiddenTracks(checked)} />
+                </div>
+                <Divider />
+                <div id="tracks" className="astrui-scrollbar">
+                  {clip.tracks.filter(track => track.kind === "animation" && (track.visible || hiddenTracks)).map(track => (
+                    <div key={track.id} className="track">
+                      <span className={track.visible ? "track-name" : "track-name track-name-hidden"} title={track.name}>{track.name}</span>
+                      <TimelineTrack
+                        aria-label={track.name + " exposures"}
+                        start={clip.start}
+                        end={clip.end}
+                        segments={track.exposures.map(exposure => {
+                          const cel = track.cels.find(cel => cel.id === exposure.cel);
+                          return {
+                            id: exposure.start,
+                            start: exposure.start,
+                            end: exposure.end,
+                            label: cel.name,
+                            description: `${track.name} ${cel.name} · frames ${exposure.start}–${exposure.end - 1} · ${exposure.end - exposure.start} frames`,
+                            active: frame >= exposure.start && frame < exposure.end,
+                          };
+                        })}
+                        onSegmentClick={segment => actions.scrub(segment.start)}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </Panel>
+            </section>
+          )}
+        </main>
+        <Drawer id="import-settings" as="aside" side="right" mode="inline" expanded={settingsOpen} hidden={!settingsOpen} className="import-settings astrui-scrollbar" aria-labelledby="import-settings-title">
+          <h2 id="import-settings-title">Import settings</h2>
+          <Divider />
+          <section className="import-settings-section">
+            <div id="import-scope-label">Artwork to import</div>
+            <ButtonGroup className="import-scope" aria-labelledby="import-scope-label" aria-describedby="import-scope-description">
+              <Button size="sm" variant="text" aria-pressed={importScope === "visibleOnTimeline"} disabled={busy} onClick={() => actions.selectImportScope("visibleOnTimeline")}>
+                Visible on Timeline
+              </Button>
+              <Button size="sm" variant="text" aria-pressed={importScope === "everything"} disabled={busy} onClick={() => actions.selectImportScope("everything")}>
+                Everything
+              </Button>
+            </ButtonGroup>
+            <p id="import-scope-description">
+              {importScope === "everything"
+                ? "Includes hidden artwork and cels that aren’t assigned to the timeline."
+                : "Includes visible artwork and cels used anywhere in the selected timeline."}
+            </p>
           </section>
-        )}
-      </main>
+        </Drawer>
+      </div>
       <footer className="bottom-bar" hidden={!clip && !message.text}>
         <div id="status" hidden={!message.text}>
           {message.text && (

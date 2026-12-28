@@ -24,6 +24,7 @@ let currentFrame = 0;
 let view = "0";
 let views = [];
 let hiddenTracks = false;
+let importScope = "visibleOnTimeline";
 let dragging = false;
 let notice = { text: "", error: false, percent: null };
 let exportOperation = 0;
@@ -32,13 +33,13 @@ let activeExport = null;
 function render() {
   root.render(React.createElement(Viewer, {
     clip, busy, project: afterEffectsProject, dragging, message: notice,
-    view, views, frame: currentFrame,
+    view, views, frame: currentFrame, importScope,
     hiddenTracks, playing: raf !== null, previewURL: pictureURL,
     camera: Boolean(pictureOutline && view === "camera"),
     actions: {
       chooseFile, load, dropFiles, rejectFiles, selectTimeline, selectView,
       playback, scrub: scrubFrame, drawCameraGuide,
-      showHiddenTracks, exportAnimation,
+      showHiddenTracks, selectImportScope, exportAnimation,
       dismissMessage: () => message(""),
     },
   }));
@@ -110,6 +111,11 @@ function openDocument(data, preserveView = false) {
 
 function showHiddenTracks(checked) {
   hiddenTracks = checked;
+  render();
+}
+
+function selectImportScope(scope) {
+  importScope = scope;
   render();
 }
 
@@ -306,7 +312,7 @@ async function exportAnimation() {
   }
   try {
     if (desktop) {
-      const receipt = await desktop.core.invoke("export_animation", {crop: view === "1", operationId: activeExport});
+      const receipt = await desktop.core.invoke("export_animation", {crop: view === "1", importScope, operationId: activeExport});
       if (!receipt) {
         message("");
         return;
@@ -331,7 +337,7 @@ async function exportAnimation() {
       }
       return;
     }
-    const response = await request("/api/export?crop=" + view, {method: "POST"});
+    const response = await request("/api/export?" + new URLSearchParams({crop: view, importScope}), {method: "POST"});
     const url = URL.createObjectURL(await response.blob());
     const link = document.createElement("a");
     link.href = url;

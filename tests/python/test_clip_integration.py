@@ -200,7 +200,16 @@ class ViewerIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 200)
         with zipfile.ZipFile(io.BytesIO(content)) as package:
             self.assertIn("Example/Import into After Effects.jsx", package.namelist())
-            self.assertEqual(json.loads(package.read("Example/manifest.json"))["size"], [16, 12])
+            manifest = json.loads(package.read("Example/manifest.json"))
+            self.assertEqual(manifest["size"], [16, 12])
+            self.assertEqual([track["name"] for track in manifest["tracks"]], ["A", "Paper", "Ink"])
+        status, content = self.request("POST", "/api/export?importScope=everything")
+        self.assertEqual(status, 200)
+        with zipfile.ZipFile(io.BytesIO(content)) as package:
+            manifest = json.loads(package.read("Example/manifest.json"))
+            hidden = manifest["tracks"][-1]
+            self.assertEqual((hidden["name"], hidden["visible"]), ("Hidden", False))
+            self.assertIn("Example/" + hidden["cels"][0]["file"], package.namelist())
         status, content = self.request("POST", "/api/timeline?id=2")
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(content)["timelineId"], 2)

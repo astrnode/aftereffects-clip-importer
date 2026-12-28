@@ -1,5 +1,8 @@
 use anyhow::Result;
-use clip_core::{Document, Renderer, export_layers, export_package, suggested_destination};
+use clip_core::{
+    Document, ImportScope, Renderer, export_layers, export_package, export_package_with_scope,
+    suggested_destination,
+};
 use rusqlite::Connection;
 use serde_json::Value;
 use std::{
@@ -151,6 +154,71 @@ fn exports_animation_packages_and_isolated_layers() -> Result<()> {
     )?))
     .read_info()?;
     assert_eq!((reader.info().width, reader.info().height), (16, 12));
+    Ok(())
+}
+
+#[test]
+fn import_scopes_select_artwork_and_keep_timeline_exposures_intact() -> Result<()> {
+    let root = TempDir::new()?;
+    let source = fixture_with_database(root.path(), |db| {
+        db.execute_batch(
+            "UPDATE Layer SET LayerNextIndex = 8 WHERE MainId = 4;
+             UPDATE Layer SET LayerRenderMipmap = 1, LayerNextIndex = 9 WHERE MainId = 7;
+             INSERT INTO Layer (MainId, CanvasId, LayerName, LayerFirstChildIndex,
+                 LayerVisibility, LayerOpacity, LayerFolder, AnimationFolder, LayerRenderMipmap)
+             VALUES (8, 1, 'Unassigned', 0, 1, 256, 0, 0, 1),
+                 (9, 1, 'Hidden folder', 10, 0, 256, 1, 0, 0),
+                 (10, 1, 'Hidden animation', 11, 1, 256, 1, 1, 0),
+                 (11, 1, '01', 0, 1, 256, 0, 0, 1);
+             UPDATE Layer SET LayerUuid = 'hidden-animation' WHERE MainId = 10;
+             UPDATE Track SET TrackNextIndex = 3 WHERE MainId = 2;
+             INSERT INTO Track
+                 SELECT 3, 0, TrackKind, 'hidden-animation', TrackActionMixer, TrackActionMixerSize
+                 FROM Track WHERE MainId = 1;",
+        )?;
+        Ok(())
+    })?;
+    let document = Arc::new(Document::open(source, None)?);
+    let export = |name, scope| -> Result<(Value, usize)> {
+        let mut progress = None;
+        let destination = root.path().join(name);
+        let result =
+            export_package_with_scope(document.clone(), &destination, false, scope, |update| {
+                progress = Some(update);
+            })?;
+        let manifest: Value =
+            serde_json::from_reader(File::open(destination.join("manifest.json"))?)?;
+        let tracks = manifest["tracks"].as_array().unwrap();
+        let mut drawings = 0;
+        for cel in tracks
+            .iter()
+            .flat_map(|track| track["cels"].as_array().unwrap())
+        {
+            let path = destination.join(cel["file"].as_str().unwrap());
+            assert!(path.is_file());
+            drawings += 1;
+        }
+        assert_eq!(result.count, drawings);
+        let progress = progress.unwrap();
+        assert_eq!(progress.total, drawings + 4);
+        assert_eq!(progress.completed, progress.total);
+        Ok((manifest, progress.import_steps))
+    };
+    let (visible, visible_steps) = export("visible", ImportScope::default())?;
+    let (everything, everything_steps) = export("everything", ImportScope::Everything)?;
+    let visible = visible["tracks"].as_array().unwrap();
+    let everything = everything["tracks"].as_array().unwrap();
+    assert_eq!(visible.len(), 3);
+    assert_eq!(everything.len(), 5);
+    assert_eq!(visible[0]["cels"].as_array().unwrap().len(), 2);
+    assert_eq!(everything[0]["cels"][2]["id"], 8);
+    assert_eq!(visible[0]["exposures"], everything[0]["exposures"]);
+    assert_eq!(everything[3]["name"], "Hidden");
+    assert_eq!(everything[3]["visible"], false);
+    assert_eq!(everything[4]["name"], "Hidden animation");
+    assert_eq!(everything[4]["visible"], false);
+    assert_eq!(everything[4]["exposures"][0]["cel"], 11);
+    assert_eq!(everything_steps - visible_steps, 10);
     Ok(())
 }
 

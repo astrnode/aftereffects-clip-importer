@@ -152,7 +152,10 @@ class ViewerRequest(BaseHTTPRequestHandler):
         elif method == "POST" and path == "/api/export":
             with tempfile.TemporaryDirectory(prefix="export-", dir=server.directory) as directory:
                 package = Path(directory) / portable_name(server.document.path.stem)
-                manifest = export_package(server.document, package, param("crop") == "1")
+                manifest = export_package(
+                    server.document, package, param("crop") == "1",
+                    import_scope=param("importScope", "visibleOnTimeline"),
+                )
                 zip_path = Path(directory) / "package.zip"
                 with zipfile.ZipFile(zip_path, "w", allowZip64=True) as archive:
                     for file in sorted(package.rglob("*")):

@@ -28,7 +28,9 @@ def unique_name(name, identity, used):
     return name
 
 
-def export_package(document, destination, crop=False):
+def export_package(document, destination, crop=False, *, import_scope=None):
+    if import_scope not in (None, "visibleOnTimeline", "everything"):
+        raise ClipError("Unknown import scope.")
     destination = Path(destination)
     if destination.exists():
         raise ClipError(f"Export folder already exists: {destination}")
@@ -45,14 +47,22 @@ def export_package(document, destination, crop=False):
         })
         folders = set()
         for track in document.entries:
+            cels = track["cels"]
+            if import_scope == "visibleOnTimeline":
+                if not track["visible"] or not track["exposures"]:
+                    continue
+                used = {span["cel"] for span in track["exposures"]}
+                cels = [cel for cel in cels if cel["id"] in used]
+            elif import_scope is None and not track["visible"] and track["kind"] == "static":
+                continue
             output = dict(track, cels=[], aeBlend=BLENDS.get(track["blend"], ("NORMAL",))[0])
             manifest["tracks"].append(output)
-            if not track["cels"]:
+            if not cels:
                 continue
             group = unique_name(portable_name(track["name"]), track["id"], folders)
             (stage / "footage" / group).mkdir(parents=True)
             files = set()
-            for cel in track["cels"]:
+            for cel in cels:
                 label = cel["name"].zfill(2) if cel["name"].isascii() and cel["name"].isdecimal() else cel["name"]
                 base = f"{group}-{portable_name(label)}" if track["kind"] == "animation" else group
                 filename = unique_name(base, cel["id"], files) + ".png"

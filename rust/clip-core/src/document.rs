@@ -654,17 +654,13 @@ impl Tracks<'_> {
                 self.add(child, ancestors, visible, opacity);
             }
             ancestors.pop();
-        } else if !ancestors.is_empty()
-            && visible
-            && !matches!(layer.kind, 512 | 800)
-            && !layer.draft
-        {
+        } else if !ancestors.is_empty() && !matches!(layer.kind, 512 | 800) && !layer.draft {
             let exposures = self.spans(id, ancestors, None);
             let name = layer.name.clone();
             self.tracks.push(Track {
                 id,
                 name: name.clone(),
-                visible: true,
+                visible,
                 opacity,
                 blend: layer.blend,
                 kind: "static",

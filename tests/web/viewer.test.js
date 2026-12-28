@@ -152,16 +152,25 @@ describe("desktop viewer", () => {
     expect(screen.getByText("Fixed crop preview").textContent).toBe("Fixed crop preview");
   });
 
-  it("uses the selected crop to export into the After Effects project", async () => {
+  it("uses the selected crop and artwork scope to export into the After Effects project", async () => {
     const { invoke } = await startDesktop({ document: clip(), project: "Example.aep", handlers: {
       export_animation: () => ({ count: 2, warnings: [], sentToAfterEffects: true }),
     } });
     expect(byId("export").textContent).toBe("Import as Comp");
     expect(byId("import-target").textContent).toContain("Example.aep");
+    const visible = screen.getByRole("button", { name: "Visible on Timeline", pressed: true });
+    const everything = screen.getByRole("button", { name: "Everything", pressed: false });
+    await click(everything);
+    expect(visible.getAttribute("aria-pressed")).toBe("false");
+    const settings = screen.getByRole("button", { name: "Settings", expanded: true });
+    await click(settings);
+    expect(screen.queryByRole("complementary", { name: "Import settings" })).toBeNull();
+    await click(settings);
+    expect(screen.getByRole("button", { name: "Everything", pressed: true })).toBe(everything);
     await change("viewport", "Output crop");
     await click(byId("export"));
     await vi.waitFor(() => expect(statusText()).toBe("Sent 2 drawings to Example.aep. · 100%"));
-    expect(invoke).toHaveBeenCalledWith("export_animation", { crop: true, operationId: 1 });
+    expect(invoke).toHaveBeenCalledWith("export_animation", { crop: true, importScope: "everything", operationId: 1 });
     expect(byId("export").textContent).toBe("Export for After Effects");
     expect(byId("import-target").hidden).toBe(true);
   });
@@ -187,7 +196,7 @@ describe("desktop viewer", () => {
     await act(async () => complete({ count: 4, sentToAfterEffects: true, importStatus: { status: "complete" } }));
     expect(statusText()).toBe("Imported 4 drawings into Example.aep. · 100%");
     expect(byId("export").disabled).toBe(false);
-    expect(invoke).toHaveBeenCalledWith("export_animation", { crop: false, operationId: 1 });
+    expect(invoke).toHaveBeenCalledWith("export_animation", { crop: false, importScope: "visibleOnTimeline", operationId: 1 });
     await act(async () => onProgress({ payload: { operationId: 1, message: "Late update", percent: 90 } }));
     expect(statusText()).toBe("Imported 4 drawings into Example.aep. · 100%");
     await click(screen.getByRole("button", { name: "Dismiss notification" }));
@@ -358,7 +367,7 @@ it("uses the browser file picker, handles drag feedback, and downloads the expor
       case "/api/timeline?id=2":
         return { ok: true, json: async () => clip({ timelineId: 2 }) };
       case "/api/frame?frame=2&crop=0":
-      case "/api/export?crop=0":
+      case "/api/export?crop=0&importScope=visibleOnTimeline":
         return { ok: true, blob: async () => new Blob() };
       default:
         throw new Error("Unexpected viewer route: " + path);

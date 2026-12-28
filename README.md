@@ -102,7 +102,9 @@ Before exporting, prepare your animation in Clip Studio Paint the way you want i
 
 Drop your `.clip` file into the app or click **Open .clip**. Use **Full canvas** or **Output crop** to preview the drawing area. With a supported 2D camera, **Camera guide** shows the moving camera frame and dims the area outside it. **Fixed crop preview** shows the static output bounds when available.
 
-The importer exports each cel (animation drawing) as an individual PNG image, organized into its respective animation folder or layer. Drawings held or repeated across multiple frames use the same PNG throughout their exposures, preserving the timing of your animation. The app also generates a custom `Import into After Effects.jsx` script that creates the composition and assembles the exported artwork into editable layers.
+The importer exports each included cel (animation drawing) as an individual PNG image, organized into its respective animation folder or layer. Drawings held or repeated across multiple frames use the same PNG throughout their exposures, preserving the timing of your animation. The app also generates a custom `Import into After Effects.jsx` script that creates the composition and assembles the exported artwork into editable layers.
+
+In **Import settings**, **Visible on Timeline** is selected by default. It includes visible artwork across the selected timeline and exports the cels used there. Select **Everything** to include hidden artwork and unassigned cels. Imported hidden layers start switched off in After Effects.
 
 - **Running from After Effects**. Click **Import as Comp** and choose where to save the exported images. The importer automatically runs the generated script and creates the composition in your open project.
 - **Running standalone**. Click **Export for After Effects** to save the images and script. Once you are ready to import, open your After Effects project and run the generated `Import into After Effects.jsx` using **File → Scripts → Run Script File…**.
@@ -115,7 +117,7 @@ Keep the saved footage package with your After Effects project so it can access 
 
 The main composition takes its name from the `.clip` file. Each animation folder (book) becomes its own precomp (for example, `A_comp`, `B_comp`, and `C_comp`). Static artwork and animation precomps follow the layer order in Clip Studio Paint.
 
-Open a book precomp to edit its cel exposures. Its layer in the main composition preserves the book’s visibility, opacity, and blend mode. In the Project panel, precomps are grouped under **Books** and exported images under **Drawings**, including any unassigned drawings.
+Open a book precomp to edit its cel exposures. Its layer in the main composition preserves the book’s visibility, opacity, and blend mode. In the Project panel, precomps are grouped under **Books** and exported images under **Drawings**.
 
 ### 2D cameras
 
