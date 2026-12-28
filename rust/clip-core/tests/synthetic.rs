@@ -1,5 +1,8 @@
 use anyhow::Result;
-use clip_core::{Document, Renderer, export_layers, export_package, suggested_destination};
+use clip_core::{
+    Document, ImportScope, Renderer, export_layers, export_package, export_package_with_scope,
+    suggested_destination,
+};
 use rusqlite::Connection;
 use serde_json::Value;
 use std::{
@@ -155,6 +158,71 @@ fn exports_animation_packages_and_isolated_layers() -> Result<()> {
 }
 
 #[test]
+fn import_scopes_select_artwork_and_keep_timeline_exposures_intact() -> Result<()> {
+    let root = TempDir::new()?;
+    let source = fixture_with_database(root.path(), |db| {
+        db.execute_batch(
+            "UPDATE Layer SET LayerNextIndex = 8 WHERE MainId = 4;
+             UPDATE Layer SET LayerRenderMipmap = 1, LayerNextIndex = 9 WHERE MainId = 7;
+             INSERT INTO Layer (MainId, CanvasId, LayerName, LayerFirstChildIndex,
+                 LayerVisibility, LayerOpacity, LayerFolder, AnimationFolder, LayerRenderMipmap)
+             VALUES (8, 1, 'Unassigned', 0, 1, 256, 0, 0, 1),
+                 (9, 1, 'Hidden folder', 10, 0, 256, 1, 0, 0),
+                 (10, 1, 'Hidden animation', 11, 1, 256, 1, 1, 0),
+                 (11, 1, '01', 0, 1, 256, 0, 0, 1);
+             UPDATE Layer SET LayerUuid = 'hidden-animation' WHERE MainId = 10;
+             UPDATE Track SET TrackNextIndex = 3 WHERE MainId = 2;
+             INSERT INTO Track
+                 SELECT 3, 0, TrackKind, 'hidden-animation', TrackActionMixer, TrackActionMixerSize
+                 FROM Track WHERE MainId = 1;",
+        )?;
+        Ok(())
+    })?;
+    let document = Arc::new(Document::open(source, None)?);
+    let export = |name, scope| -> Result<(Value, usize)> {
+        let mut progress = None;
+        let destination = root.path().join(name);
+        let result =
+            export_package_with_scope(document.clone(), &destination, false, scope, |update| {
+                progress = Some(update);
+            })?;
+        let manifest: Value =
+            serde_json::from_reader(File::open(destination.join("manifest.json"))?)?;
+        let tracks = manifest["tracks"].as_array().unwrap();
+        let mut drawings = 0;
+        for cel in tracks
+            .iter()
+            .flat_map(|track| track["cels"].as_array().unwrap())
+        {
+            let path = destination.join(cel["file"].as_str().unwrap());
+            assert!(path.is_file());
+            drawings += 1;
+        }
+        assert_eq!(result.count, drawings);
+        let progress = progress.unwrap();
+        assert_eq!(progress.total, drawings + 4);
+        assert_eq!(progress.completed, progress.total);
+        Ok((manifest, progress.import_steps))
+    };
+    let (visible, visible_steps) = export("visible", ImportScope::default())?;
+    let (everything, everything_steps) = export("everything", ImportScope::Everything)?;
+    let visible = visible["tracks"].as_array().unwrap();
+    let everything = everything["tracks"].as_array().unwrap();
+    assert_eq!(visible.len(), 3);
+    assert_eq!(everything.len(), 5);
+    assert_eq!(visible[0]["cels"].as_array().unwrap().len(), 2);
+    assert_eq!(everything[0]["cels"][2]["id"], 8);
+    assert_eq!(visible[0]["exposures"], everything[0]["exposures"]);
+    assert_eq!(everything[3]["name"], "Hidden");
+    assert_eq!(everything[3]["visible"], false);
+    assert_eq!(everything[4]["name"], "Hidden animation");
+    assert_eq!(everything[4]["visible"], false);
+    assert_eq!(everything[4]["exposures"][0]["cel"], 11);
+    assert_eq!(everything_steps - visible_steps, 10);
+    Ok(())
+}
+
+#[test]
 fn supports_camera_preview_and_fixed_background_with_a_synthetic_camera() -> Result<()> {
     let root = TempDir::new()?;
     let clip = fixture_with_database(root.path(), install_camera)?;
@@ -191,7 +259,10 @@ fn camera_keyframes_control_the_viewfinder_and_export() -> Result<()> {
         install_camera(db)?;
         db.execute_batch(
             "UPDATE Layer SET LayerUuid = 'camera' WHERE MainId = 8;
-             UPDATE Track SET TrackNextIndex = 3 WHERE MainId = 2;",
+             UPDATE Track SET TrackNextIndex = 3 WHERE MainId = 2;
+             ALTER TABLE Layer ADD COLUMN LayerOffsetX INTEGER;
+             UPDATE Layer SET LayerOffsetX = 9 WHERE MainId = 3;
+             UPDATE Layer SET LayerVisibility = 0 WHERE MainId = 5;",
         )?;
         let mixer = include_bytes!("../../../tests/fixtures/synthetic-camera.mixer");
         db.execute(
@@ -217,6 +288,23 @@ fn camera_keyframes_control_the_viewfinder_and_export() -> Result<()> {
             "{actual} vs {expected}"
         );
     }
+    let mut renderer = Renderer::camera_preview(document)?;
+    let first = renderer.camera_crop(0, 1200)?;
+    let next = renderer.camera_crop(1, 1200)?;
+    assert_eq!([first.width, first.height], [12, 8]);
+    let visible_top =
+        |image: &clip_core::Image| image.pixels().take(12).filter(|pixel| pixel[3] > 0).count();
+    assert_ne!(visible_top(&first), visible_top(&next));
+    let preview = renderer.camera_crop(1, 6)?;
+    assert_eq!([preview.width, preview.height], [6, 4]);
+    assert!(renderer.camera_crop(6, 1200).is_err());
+
+    let mut fixed = Document::open(clip, None)?;
+    fixed.metadata.tracks.retain(|track| track.kind == "static");
+    let mut renderer = Renderer::camera_preview(Arc::new(fixed))?;
+    let first = renderer.camera_crop(0, 1200)?;
+    assert!(!first.is_empty());
+    assert_eq!(first.rgba, renderer.camera_crop(1, 1200)?.rgba);
     Ok(())
 }
 

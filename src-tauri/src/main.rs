@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, ensure};
 use clip_core::{
-    Document, ExportResult, Metadata, Renderer, export_package_with_progress,
+    Document, ExportResult, ImportScope, Metadata, Renderer, export_package_with_scope,
     suggested_destination, write_png,
 };
 use import_progress::{ImportProgressFile, ImportUpdate, ProgressMessage};
@@ -134,6 +134,7 @@ enum PreviewView {
     Canvas,
     Crop,
     Camera,
+    CameraCrop,
 }
 
 struct Session {
@@ -161,18 +162,25 @@ impl Session {
     }
 
     fn preview(&mut self, frame: i32, cel: Option<i64>, view: PreviewView) -> Result<Vec<u8>> {
+        let source = if view == PreviewView::CameraCrop {
+            PreviewView::Camera
+        } else {
+            view
+        };
         if !self
             .preview
             .as_ref()
-            .is_some_and(|(current, _)| *current == view)
+            .is_some_and(|(current, _)| *current == source)
         {
-            let renderer = match view {
-                PreviewView::Camera => Renderer::camera_preview(self.document.clone())?,
+            let renderer = match source {
+                PreviewView::Camera | PreviewView::CameraCrop => {
+                    Renderer::camera_preview(self.document.clone())?
+                }
                 PreviewView::Canvas | PreviewView::Crop => {
-                    Renderer::new(self.document.clone(), view == PreviewView::Crop)?
+                    Renderer::new(self.document.clone(), source == PreviewView::Crop)?
                 }
             };
-            self.preview = Some((view, renderer));
+            self.preview = Some((source, renderer));
         }
         let (_, renderer) = self
             .preview
@@ -180,6 +188,7 @@ impl Session {
             .context("The preview renderer is unavailable.")?;
         let image = match cel {
             Some(id) => renderer.asset(id)?,
+            None if view == PreviewView::CameraCrop => Arc::new(renderer.camera_crop(frame, 1200)?),
             None => Arc::new(renderer.frame(frame)?),
         };
         let scaled = image.preview(1200);
@@ -349,6 +358,7 @@ async fn camera_outline(
 #[tauri::command]
 async fn export_animation(
     crop: bool,
+    import_scope: Option<ImportScope>,
     operation_id: Option<u64>,
     desktop: State<'_, Desktop>,
     app: AppHandle,
@@ -375,17 +385,24 @@ async fn export_animation(
         let Some(parent) = picker.blocking_pick_folder() else {
             return Ok(None);
         };
-        export_to(&desktop, document, &parent.into_path()?, crop, |progress| {
-            if let Some(operation_id) = operation_id {
-                let _ = window.emit(
-                    "export-progress",
-                    ProgressEvent {
-                        operation_id,
-                        progress,
-                    },
-                );
-            }
-        })
+        export_to(
+            &desktop,
+            document,
+            &parent.into_path()?,
+            crop,
+            import_scope.unwrap_or_default(),
+            |progress| {
+                if let Some(operation_id) = operation_id {
+                    let _ = window.emit(
+                        "export-progress",
+                        ProgressEvent {
+                            operation_id,
+                            progress,
+                        },
+                    );
+                }
+            },
+        )
         .map(Some)
     })
     .await
@@ -396,6 +413,7 @@ fn export_to(
     document: Arc<Document>,
     parent: &Path,
     crop: bool,
+    import_scope: ImportScope,
     mut progress: impl FnMut(ProgressMessage),
 ) -> Result<ExportReceipt> {
     let (has_handoff, tracks_import) = {
@@ -412,20 +430,12 @@ fn export_to(
     let handoff_units = usize::from(has_handoff);
     // The import validates and imports each drawing, builds each exposure and track,
     // then creates and opens the composition. Count the work rather than elapsed time.
-    let import_units = if tracks_import {
-        2 + document
-            .metadata
-            .tracks
-            .iter()
-            .map(|track| 2 * track.cels.len() + track.exposures.len() + 1)
-            .sum::<usize>()
-    } else {
-        0
-    };
+    let mut import_units = 0;
     let mut export_units = 0;
     let destination = suggested_destination(parent, &document.metadata.name);
-    let result = export_package_with_progress(document, &destination, crop, |update| {
+    let result = export_package_with_scope(document, &destination, crop, import_scope, |update| {
         export_units = update.total;
+        import_units = if tracks_import { update.import_steps } else { 0 };
         progress(ProgressMessage::new(update.message, update.completed,
             update.total + handoff_units + import_units));
     }).map_err(|error| {

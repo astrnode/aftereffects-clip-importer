@@ -217,8 +217,8 @@ class ClipDocument:
                 self.warnings.add(f"{name}: effects on a parent folder are omitted.")
             for child in children:
                 self._make_entries(child, [*ancestors, layer_id], visible, alpha)
-        elif visible and kind != 800 and not layer.get("DraftLayer"):
-            self.entries.append({"id": layer_id, "name": name, "kind": "static", "visible": True,
+        elif kind != 800 and not layer.get("DraftLayer"):
+            self.entries.append({"id": layer_id, "name": name, "kind": "static", "visible": visible,
                                  "opacity": alpha, "blend": blend, "cels": [{"id": layer_id, "name": name}],
                                  "exposures": self._spans(layer_id, ancestors)})
 

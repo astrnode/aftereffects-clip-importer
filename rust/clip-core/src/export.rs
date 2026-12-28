@@ -5,8 +5,9 @@ use crate::{
     render::{Renderer, ae_blend},
 };
 use anyhow::{Context, Result, anyhow, ensure};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
+    borrow::Cow,
     collections::{BTreeSet, HashSet},
     fmt::Write as _,
     fs::{self, File},
@@ -17,6 +18,14 @@ use std::{
 
 pub const IMPORT_SCRIPT: &str = "Import into After Effects.jsx";
 const TEMPLATE: &str = include_str!("../../../clipbridge/import_package.jsx");
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ImportScope {
+    #[default]
+    VisibleOnTimeline,
+    Everything,
+}
 
 #[derive(Serialize)]
 struct ExportCel {
@@ -106,6 +115,7 @@ pub struct ExportProgress {
     pub message: String,
     pub completed: usize,
     pub total: usize,
+    pub import_steps: usize,
 }
 
 #[derive(Serialize)]
@@ -234,20 +244,61 @@ pub fn export_package_with_progress(
     document: Arc<Document>,
     destination: &Path,
     crop: bool,
+    progress: impl FnMut(ExportProgress),
+) -> Result<ExportResult> {
+    export_with_scope(document, destination, crop, None, progress)
+}
+
+pub fn export_package_with_scope(
+    document: Arc<Document>,
+    destination: &Path,
+    crop: bool,
+    scope: ImportScope,
+    progress: impl FnMut(ExportProgress),
+) -> Result<ExportResult> {
+    export_with_scope(document, destination, crop, Some(scope), progress)
+}
+
+fn select_tracks(tracks: &[Track], scope: Option<ImportScope>) -> Vec<Cow<'_, Track>> {
+    match scope {
+        Some(ImportScope::VisibleOnTimeline) => tracks
+            .iter()
+            .filter(|track| track.visible && !track.exposures.is_empty())
+            .map(|track| {
+                let used: HashSet<_> = track.exposures.iter().map(|span| span.cel).collect();
+                let mut track = track.clone();
+                track.cels.retain(|cel| used.contains(&cel.id));
+                Cow::Owned(track)
+            })
+            .collect(),
+        Some(ImportScope::Everything) => tracks.iter().map(Cow::Borrowed).collect(),
+        // CLI and library exports keep their existing selection when called without a scope.
+        None => tracks
+            .iter()
+            .filter(|track| track.visible || track.kind == "animation")
+            .map(Cow::Borrowed)
+            .collect(),
+    }
+}
+
+fn export_with_scope(
+    document: Arc<Document>,
+    destination: &Path,
+    crop: bool,
+    scope: Option<ImportScope>,
     mut progress: impl FnMut(ExportProgress),
 ) -> Result<ExportResult> {
-    let drawings: usize = document
-        .metadata
-        .tracks
-        .iter()
-        .map(|track| track.cels.len())
-        .sum();
+    let selected = select_tracks(&document.metadata.tracks, scope);
+    let drawings: usize = selected.iter().map(|track| track.cels.len()).sum();
+    let exposures: usize = selected.iter().map(|track| track.exposures.len()).sum();
+    let import_steps = 2 * drawings + exposures + selected.len() + 2;
     let total = drawings + 4;
     let mut report = |message: String, completed| {
         progress(ExportProgress {
             message,
             completed,
             total,
+            import_steps,
         })
     };
     report("Preparing full-resolution drawings".to_owned(), 0);
@@ -264,7 +315,7 @@ pub fn export_package_with_progress(
     stage(destination, |root| {
         let mut tracks = Vec::new();
         let mut folders = HashSet::new();
-        for track in &document.metadata.tracks {
+        for track in &selected {
             let camera_fixed =
                 camera.is_some_and(|camera| !document.is_inside(track.id, camera.layer_id));
             let mut entry = ExportTrack::new(track, camera_fixed);

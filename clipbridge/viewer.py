@@ -80,7 +80,9 @@ class ViewerRequest(BaseHTTPRequestHandler):
             self._json({"error": "Invalid local viewer address."}, 403)
             return
         static = {"/": ("index.html", "text/html"), "/index.css": ("index.css", "text/css"),
-                  "/viewer.js": ("viewer.js", "text/javascript"), "/icon.png": ("icon.png", "image/png")}
+                  "/viewer.js": ("viewer.js", "text/javascript"), "/icon.png": ("icon.png", "image/png"),
+                  "/panel-right.svg": ("panel-right.svg", "image/svg+xml"),
+                  "/dropdown-chevron.svg": ("dropdown-chevron.svg", "image/svg+xml")}
         if method == "GET" and target.path in static:
             file, kind = static[target.path]
             self._respond((ASSETS / file).read_bytes(), kind)
@@ -152,7 +154,10 @@ class ViewerRequest(BaseHTTPRequestHandler):
         elif method == "POST" and path == "/api/export":
             with tempfile.TemporaryDirectory(prefix="export-", dir=server.directory) as directory:
                 package = Path(directory) / portable_name(server.document.path.stem)
-                manifest = export_package(server.document, package, param("crop") == "1")
+                manifest = export_package(
+                    server.document, package, param("crop") == "1",
+                    import_scope=param("importScope", "visibleOnTimeline"),
+                )
                 zip_path = Path(directory) / "package.zip"
                 with zipfile.ZipFile(zip_path, "w", allowZip64=True) as archive:
                     for file in sorted(package.rglob("*")):

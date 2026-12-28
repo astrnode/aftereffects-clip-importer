@@ -31,6 +31,8 @@ Vite watches the web frontend and hot-reloads changes in the Tauri window. Press
 
 On macOS, the build writes the app bundle to `target/release/bundle/macos/`. [Tauri macOS app bundles](https://v2.tauri.app/distribute/macos-application-bundle/)
 
+Build with the macOS 26 SDK or newer to see the system’s Liquid Glass window controls on supported versions of macOS. [Apple’s Liquid Glass build guidance](https://developer.apple.com/documentation/TechnologyOverviews/adopting-liquid-glass)
+
 ```sh
 npm exec --yes --package @tauri-apps/cli@2.12.6 -- tauri build --bundles app
 ```
