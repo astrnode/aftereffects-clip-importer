@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { URL as NodeURL } from "node:url";
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const html = readFileSync(new NodeURL("../../clipbridge/web/index.html", import.meta.url), "utf8");
@@ -20,6 +20,7 @@ async function click(element) {
 
 const statusText = () => byId("status").querySelector('[role="status"], [role="alert"]')?.textContent ?? "";
 const selected = id => document.querySelector(`input[name="${id}"]`).value;
+const viewButton = (name, pressed) => within(screen.getByRole("group", { name: "View" })).getByRole("button", { name, pressed });
 const dropButton = () => screen.getByRole("button", { name: /Drop a .clip file/ });
 const dropzone = () => byId("drop").firstElementChild;
 const exposure = () => document.querySelector('[aria-label="A exposures"]');
@@ -56,7 +57,8 @@ function clip(overrides = {}) {
   };
 }
 
-async function startDesktop({ document = null, project = null, handlers = {} } = {}) {
+async function startDesktop({ document = null, project = null, handlers = {}, userAgent = "Windows NT 10.0" } = {}) {
+  vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(userAgent);
   const events = new Map();
   const defaults = {
     launch_info: () => ({ document, project }),
@@ -109,11 +111,17 @@ afterEach(async () => {
 describe("desktop viewer", () => {
   it("opens a CLIP, shows exposures, and seeks to a selected exposure", async () => {
     const { invoke } = await startDesktop();
+    expect(screen.queryByRole("complementary", { name: "Settings" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Show settings", expanded: false }).disabled).toBe(true);
     await click(dropButton());
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("open_clip", { path: "/fixtures/Sample.clip" }));
     await vi.waitFor(() => expect(byId("picture").src).toBe("blob:preview-1"));
-    expect(byId("document-name").textContent).toBe("Sample");
-    expect(screen.getByText("After Effects Clip Importer")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Hide settings", expanded: true }).disabled).toBe(false);
+    const settings = within(screen.getByRole("complementary", { name: "Settings" }));
+    expect(settings.getByText("Sample.clip")).toBe(byId("document-name"));
+    for (const value of ["32 × 24 px", "24 fps", "6 frames"]) {
+      expect(settings.getByText(value).closest("dl")).toBe(byId("document-specs"));
+    }
     expect(screen.queryByRole("heading", { name: "Drawings" })).toBeNull();
     expect(byId("play").closest("footer")).toBeTruthy();
     expect(screen.queryByText("Import notes")).toBeNull();
@@ -130,6 +138,16 @@ describe("desktop viewer", () => {
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("render_preview", { frame: 4, cel: null, view: "canvas" }));
   });
 
+  it("reserves space for native macOS controls in the title bar", async () => {
+    await startDesktop({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)" });
+    const titlebar = screen.getByRole("banner", { name: "After Effects Clip Importer" });
+    expect(titlebar.classList.contains("topbar-macos")).toBe(true);
+    expect(titlebar.querySelector("[data-tauri-drag-region]")).toBeTruthy();
+    expect(within(titlebar).getByRole("group", { name: "View" })).toBeTruthy();
+    expect(within(titlebar).getByRole("button", { name: "Open .clip" })).toBeTruthy();
+    expect(within(titlebar).getByRole("button", { name: "Show settings" }).disabled).toBe(true);
+  });
+
   it("defaults to the camera guide and keeps an available view when switching timelines", async () => {
     const first = clip({ cameraSize: [24, 18] });
     const second = clip({ timelineId: 2, current: 5, cameraSize: [24, 18] });
@@ -139,17 +157,16 @@ describe("desktop viewer", () => {
     await act(async () => events.get("clip-drag")({ payload: true }));
     expect(dropzone().classList.contains("border-accent")).toBe(true);
     await act(async () => events.get("clip-drop")({ payload: "/fixtures/Sample.clip" }));
-    expect(selected("viewport")).toBe("camera");
+    expect(viewButton("Camera Guide", true)).toBeTruthy();
     expect(invoke).toHaveBeenCalledWith("camera_outline", { frame: 2 });
     await act(async () => events.get("clip-drag")({ payload: true }));
     expect(screen.getByText("Drop a .clip file to open it.")).toBeTruthy();
     await act(async () => events.get("clip-drag")({ payload: false }));
 
-    await change("viewport", "Fixed crop preview");
+    await click(viewButton("Camera Crop", false));
     await change("timeline", "Second cut");
-    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("render_preview", { frame: 5, cel: null, view: "crop" }));
-    expect(selected("viewport")).toBe("1");
-    expect(screen.getByText("Fixed crop preview").textContent).toBe("Fixed crop preview");
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("render_preview", { frame: 5, cel: null, view: "cameraCrop" }));
+    expect(viewButton("Camera Crop", true)).toBeTruthy();
   });
 
   it("uses the selected crop and artwork scope to export into the After Effects project", async () => {
@@ -162,16 +179,16 @@ describe("desktop viewer", () => {
     const everything = screen.getByRole("button", { name: "Everything", pressed: false });
     await click(everything);
     expect(visible.getAttribute("aria-pressed")).toBe("false");
-    const settings = screen.getByRole("button", { name: "Settings", expanded: true });
-    await click(settings);
-    expect(screen.queryByRole("complementary", { name: "Import settings" })).toBeNull();
-    await click(settings);
+    const titlebar = within(screen.getByRole("banner", { name: "After Effects Clip Importer" }));
+    await click(titlebar.getByRole("button", { name: "Hide settings", expanded: true }));
+    expect(screen.queryByRole("complementary", { name: "Settings" })).toBeNull();
+    await click(titlebar.getByRole("button", { name: "Show settings", expanded: false }));
     expect(screen.getByRole("button", { name: "Everything", pressed: true })).toBe(everything);
-    await change("viewport", "Output crop");
+    await click(viewButton("Output Crop", false));
     await click(byId("export"));
     await vi.waitFor(() => expect(statusText()).toBe("Sent 2 drawings to Example.aep. · 100%"));
     expect(invoke).toHaveBeenCalledWith("export_animation", { crop: true, importScope: "everything", operationId: 1 });
-    expect(byId("export").textContent).toBe("Export for After Effects");
+    expect(byId("export").textContent).toBe("Export to After Effects");
     expect(byId("import-target").hidden).toBe(true);
   });
 
@@ -274,22 +291,20 @@ it("draws the camera outline on the loaded preview and hides it in the canvas vi
   expect(context.clearRect).toHaveBeenCalledWith(0, 0, 32, 24);
   expect(context.fill).toHaveBeenCalledWith(expect.any(Path2D), "evenodd");
   expect(byId("camera-guide").hidden).toBe(false);
-  await change("viewport", "Full canvas");
+  await click(viewButton("Full Canvas", false));
   await act(async () => fireEvent.load(picture));
   expect(byId("camera-guide").hidden).toBe(true);
 });
 
-it("scrubs the frame, skips unavailable camera crops, and hides the guide for unloaded images", async () => {
+it("scrubs the frame and uses the camera crop without a fixed output crop", async () => {
   const { invoke } = await startDesktop({ document: clip({ crop: null, cameraSize: [24, 18] }) });
   const picture = byId("picture");
   await act(async () => fireEvent.load(picture));
   expect(byId("camera-guide").hidden).toBe(true);
-  await act(async () => fireEvent.keyDown(byId("viewport"), { key: "ArrowDown" }));
-  expect(screen.getByRole("option", { name: "Fixed crop preview" }).getAttribute("aria-disabled")).toBe("true");
-  await act(async () => fireEvent.keyDown(byId("viewport"), { key: "Escape" }));
+  await click(viewButton("Camera Crop", false));
   await act(async () => fireEvent.change(byId("scrub"), { target: { value: "5" } }));
   expect(byId("frame-label").textContent).toBe("Frame 5 / 6");
-  expect(invoke).toHaveBeenCalledWith("render_preview", { frame: 5, cel: null, view: "camera" });
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("render_preview", { frame: 5, cel: null, view: "cameraCrop" }));
 });
 
 it("advances playback by elapsed frames, wraps the timeline, and pauses", async () => {

@@ -48,6 +48,11 @@ fn desktop_commands_open_switch_preview_and_query_the_document() -> Result<()> {
                 .await
                 .is_err()
         );
+        assert!(
+            render_preview(2, None, PreviewView::CameraCrop, desktop())
+                .await
+                .is_err()
+        );
         assert_eq!(camera_outline(2, desktop()).await?, None);
         assert_eq!(select_timeline(2, desktop()).await?.timeline_id, 2);
         assert!(select_timeline(47, desktop()).await.is_err());

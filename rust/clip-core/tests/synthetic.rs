@@ -259,7 +259,10 @@ fn camera_keyframes_control_the_viewfinder_and_export() -> Result<()> {
         install_camera(db)?;
         db.execute_batch(
             "UPDATE Layer SET LayerUuid = 'camera' WHERE MainId = 8;
-             UPDATE Track SET TrackNextIndex = 3 WHERE MainId = 2;",
+             UPDATE Track SET TrackNextIndex = 3 WHERE MainId = 2;
+             ALTER TABLE Layer ADD COLUMN LayerOffsetX INTEGER;
+             UPDATE Layer SET LayerOffsetX = 9 WHERE MainId = 3;
+             UPDATE Layer SET LayerVisibility = 0 WHERE MainId = 5;",
         )?;
         let mixer = include_bytes!("../../../tests/fixtures/synthetic-camera.mixer");
         db.execute(
@@ -285,6 +288,23 @@ fn camera_keyframes_control_the_viewfinder_and_export() -> Result<()> {
             "{actual} vs {expected}"
         );
     }
+    let mut renderer = Renderer::camera_preview(document)?;
+    let first = renderer.camera_crop(0, 1200)?;
+    let next = renderer.camera_crop(1, 1200)?;
+    assert_eq!([first.width, first.height], [12, 8]);
+    let visible_top =
+        |image: &clip_core::Image| image.pixels().take(12).filter(|pixel| pixel[3] > 0).count();
+    assert_ne!(visible_top(&first), visible_top(&next));
+    let preview = renderer.camera_crop(1, 6)?;
+    assert_eq!([preview.width, preview.height], [6, 4]);
+    assert!(renderer.camera_crop(6, 1200).is_err());
+
+    let mut fixed = Document::open(clip, None)?;
+    fixed.metadata.tracks.retain(|track| track.kind == "static");
+    let mut renderer = Renderer::camera_preview(Arc::new(fixed))?;
+    let first = renderer.camera_crop(0, 1200)?;
+    assert!(!first.is_empty());
+    assert_eq!(first.rgba, renderer.camera_crop(1, 1200)?.rgba);
     Ok(())
 }
 

@@ -174,7 +174,7 @@ class ViewerIntegrationTests(unittest.TestCase):
 
     def test_serves_local_assets_and_the_open_preview_export_round_trip(self):
         self.assertIn(b"After Effects Clip Importer", self.request("GET", "/")[1])
-        for asset in ("/viewer.js", "/index.css", "/icon.png"):
+        for asset in ("/viewer.js", "/index.css", "/icon.png", "/panel-right.svg", "/dropdown-chevron.svg"):
             with self.subTest(asset=asset):
                 status, content = self.request("GET", asset)
                 self.assertEqual(status, 200)

@@ -15,6 +15,9 @@
       {
         "label": "main",
         "title": "After Effects Clip Importer",
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 14, "y": 17 },
         "width": 1160,
         "height": 820,
         "minWidth": 620,
@@ -29,7 +32,11 @@
         {
           "identifier": "aftereffects-clip-importer-main",
           "windows": ["main"],
-          "permissions": ["core:event:default"]
+          "permissions": [
+            "core:event:default",
+            "core:window:allow-start-dragging",
+            "core:window:allow-internal-toggle-maximize"
+          ]
         }
       ]
     }

@@ -134,6 +134,7 @@ enum PreviewView {
     Canvas,
     Crop,
     Camera,
+    CameraCrop,
 }
 
 struct Session {
@@ -161,18 +162,25 @@ impl Session {
     }
 
     fn preview(&mut self, frame: i32, cel: Option<i64>, view: PreviewView) -> Result<Vec<u8>> {
+        let source = if view == PreviewView::CameraCrop {
+            PreviewView::Camera
+        } else {
+            view
+        };
         if !self
             .preview
             .as_ref()
-            .is_some_and(|(current, _)| *current == view)
+            .is_some_and(|(current, _)| *current == source)
         {
-            let renderer = match view {
-                PreviewView::Camera => Renderer::camera_preview(self.document.clone())?,
+            let renderer = match source {
+                PreviewView::Camera | PreviewView::CameraCrop => {
+                    Renderer::camera_preview(self.document.clone())?
+                }
                 PreviewView::Canvas | PreviewView::Crop => {
-                    Renderer::new(self.document.clone(), view == PreviewView::Crop)?
+                    Renderer::new(self.document.clone(), source == PreviewView::Crop)?
                 }
             };
-            self.preview = Some((view, renderer));
+            self.preview = Some((source, renderer));
         }
         let (_, renderer) = self
             .preview
@@ -180,6 +188,7 @@ impl Session {
             .context("The preview renderer is unavailable.")?;
         let image = match cel {
             Some(id) => renderer.asset(id)?,
+            None if view == PreviewView::CameraCrop => Arc::new(renderer.camera_crop(frame, 1200)?),
             None => Arc::new(renderer.frame(frame)?),
         };
         let scaled = image.preview(1200);

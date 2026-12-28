@@ -1,5 +1,5 @@
 use crate::{
-    document::{Document, Id, Layer},
+    document::{Document, Id, Layer, Track},
     pixels::{Image, Rect, decode},
     vector,
 };
@@ -76,6 +76,34 @@ pub(crate) fn composite(back: &mut [u8], front: &[u8], blend: i64, opacity: f64)
 fn merge(back: &mut Image, front: &Image, blend: i64, opacity: f64) {
     for (back, front) in back.pixels_mut().zip(front.pixels()) {
         composite(back, front, blend, opacity);
+    }
+}
+
+fn merge_camera(
+    back: &mut Image,
+    front: &Image,
+    track: &Track,
+    outline: [[f64; 2]; 4],
+    viewport: Rect,
+) {
+    let [top_left, top_right, _, bottom_left] = outline;
+    let x_step = std::array::from_fn::<_, 2, _>(|axis| {
+        (top_right[axis] - top_left[axis]) / f64::from(back.width)
+    });
+    let y_step = std::array::from_fn::<_, 2, _>(|axis| {
+        (bottom_left[axis] - top_left[axis]) / f64::from(back.height)
+    });
+    let start = std::array::from_fn::<_, 2, _>(|axis| {
+        top_left[axis] - f64::from(viewport.0[axis]) + (x_step[axis] + y_step[axis] - 1.0) / 2.0
+    });
+    let stride = back.width as usize * 4;
+    for (row, pixels) in back.rgba.chunks_exact_mut(stride).enumerate() {
+        let x = start[0] + row as f64 * y_step[0];
+        let y = start[1] + row as f64 * y_step[1];
+        for (column, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let position = [x + column as f64 * x_step[0], y + column as f64 * x_step[1]];
+            composite(pixel, &front.sample(position), track.blend, track.opacity);
+        }
     }
 }
 
@@ -308,12 +336,50 @@ impl Renderer {
     }
 
     pub fn frame(&mut self, frame: i32) -> Result<Image> {
+        self.render_frame(frame, self.viewport.size(), |back, front, track| {
+            merge(back, front, track.blend, track.opacity);
+        })
+    }
+
+    /// Render a preview in the camera's output space using the camera preview viewport.
+    pub fn camera_crop(&mut self, frame: i32, edge: u32) -> Result<Image> {
+        let doc = self.document.clone();
+        let camera = doc
+            .camera
+            .as_ref()
+            .context("This timeline has no 2D camera to preview.")?;
+        let sample = doc
+            .camera_frame(frame)
+            .context("Frame is outside the CLIP timeline.")?;
+        let camera_outline = sample.outline(camera.size);
+        let fixed_outline = camera.fixed_outline();
+        let viewport = self.viewport;
+        self.render_frame(
+            frame,
+            Image::fit(camera.size, edge),
+            |back, front, track| {
+                let outline = if doc.is_inside(track.id, camera.layer_id) {
+                    camera_outline
+                } else {
+                    fixed_outline
+                };
+                merge_camera(back, front, track, outline, viewport);
+            },
+        )
+    }
+
+    fn render_frame(
+        &mut self,
+        frame: i32,
+        size: [u32; 2],
+        mut draw: impl FnMut(&mut Image, &Image, &Track),
+    ) -> Result<Image> {
         let doc = self.document.clone();
         ensure!(
             (doc.metadata.start..doc.metadata.end).contains(&frame),
             "Frame is outside the CLIP timeline."
         );
-        let mut image = Image::blank(self.viewport.size());
+        let mut image = Image::blank(size);
         for track in doc.metadata.tracks.iter().filter(|track| track.visible) {
             let insertion = track.exposures.partition_point(|span| span.start <= frame);
             if let Some(span) = insertion
@@ -322,7 +388,7 @@ impl Renderer {
                 && frame < span.end
             {
                 let cel = self.asset(span.cel)?;
-                merge(&mut image, &cel, track.blend, track.opacity);
+                draw(&mut image, &cel, track);
             }
         }
         Ok(image)
