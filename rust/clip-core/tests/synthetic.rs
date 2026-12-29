@@ -1,7 +1,7 @@
 use anyhow::Result;
 use clip_core::{
-    Document, ImportScope, Renderer, export_layers, export_package, export_package_with_scope,
-    suggested_destination,
+    Document, ImportFormat, ImportScope, Renderer, export_layers, export_package,
+    export_package_with_options, export_package_with_scope, suggested_destination,
 };
 use rusqlite::Connection;
 use serde_json::Value;
@@ -135,6 +135,7 @@ fn exports_animation_packages_and_isolated_layers() -> Result<()> {
 
     let manifest: Value = serde_json::from_reader(File::open(destination.join("manifest.json"))?)?;
     let script = fs::read_to_string(result.script)?;
+    assert_eq!(manifest["importFormat"], "individualImages");
     assert_eq!(manifest["tracks"][0]["aeBlend"], "NORMAL");
     assert!(script.contains("var manifest = {"));
     assert!(!script.contains("/*__CLIP_BRIDGE_DATA__*/ null"));
@@ -219,6 +220,83 @@ fn import_scopes_select_artwork_and_keep_timeline_exposures_intact() -> Result<(
     assert_eq!(everything[4]["visible"], false);
     assert_eq!(everything[4]["exposures"][0]["cel"], 11);
     assert_eq!(everything_steps - visible_steps, 10);
+    Ok(())
+}
+
+#[test]
+fn exports_numbered_sequence_frames_and_transparency_for_gaps() -> Result<()> {
+    let root = TempDir::new()?;
+    let mut document = Document::open(source(root.path())?, None)?;
+    let track = &mut document.metadata.tracks[0];
+    let mut repeated = track.exposures[0].clone();
+    repeated.start = 5;
+    repeated.end = 6;
+    track.exposures.push(repeated);
+
+    let document = Arc::new(document);
+    let export = |name, document| -> Result<(Value, Vec<clip_core::ExportProgress>)> {
+        let destination = root.path().join(name);
+        let mut progress = Vec::new();
+        let result = export_package_with_options(
+            document,
+            &destination,
+            true,
+            ImportScope::default(),
+            ImportFormat::ImageSequence,
+            |update| progress.push(update),
+        )?;
+        let manifest: Value =
+            serde_json::from_reader(File::open(destination.join("manifest.json"))?)?;
+        let tracks = manifest["tracks"].as_array().unwrap();
+        let mut count = 0;
+        for cel in tracks
+            .iter()
+            .flat_map(|track| track["cels"].as_array().unwrap())
+        {
+            assert!(destination.join(cel["file"].as_str().unwrap()).is_file());
+            count += 1;
+        }
+        assert_eq!(result.count, count);
+        Ok((manifest, progress))
+    };
+
+    let (manifest, progress) = export("sequence", document.clone())?;
+    assert_eq!(manifest["importFormat"], "imageSequence");
+    let animation = &manifest["tracks"][0];
+    assert_eq!(animation["cels"][0]["file"], "footage/A/frame-000000.png");
+    assert_eq!(animation["cels"][1]["file"], "footage/A/frame-000001.png");
+    assert_eq!(
+        animation["exposures"],
+        serde_json::json!([
+            {"cel": 3, "start": 0, "end": 2},
+            {"cel": 4, "start": 2, "end": 4},
+            {"cel": 3, "start": 5, "end": 6}
+        ])
+    );
+    assert!(manifest["tracks"][1].get("sequence").is_none());
+    let blank = animation["sequence"]["blank"].as_str().unwrap();
+    assert_eq!(blank, "footage/A/frame-000002.png");
+    let mut reader = png::Decoder::new(BufReader::new(File::open(
+        root.path().join("sequence").join(blank),
+    )?))
+    .read_info()?;
+    assert_eq!((reader.info().width, reader.info().height), (16, 12));
+    let mut pixels = [255; 16 * 12 * 4];
+    reader.next_frame(&mut pixels)?;
+    assert!(pixels.iter().skip(3).step_by(4).all(|&alpha| alpha == 0));
+    let final_update = progress.last().unwrap();
+    assert_eq!(final_update.completed, 9);
+    assert_eq!(final_update.total, 9);
+    assert_eq!(final_update.import_steps, 16);
+
+    let mut document = Arc::into_inner(document).unwrap();
+    let track = &mut document.metadata.tracks[0];
+    track.exposures.truncate(1);
+    let (manifest, _) = export("single", Arc::new(document))?;
+    assert_eq!(
+        manifest["tracks"][0]["sequence"]["blank"],
+        "footage/A/frame-000001.png"
+    );
     Ok(())
 }
 

@@ -8,13 +8,25 @@
     var created = [];
     var isBridgeCall = $.global.clipBridgeImporting === true;
     var reportProgress = isBridgeCall && $.global.clipBridgeImportProgress;
-    var drawingCount = 0;
+    var files = [];
+    var importCount = 0;
     var exposureCount = 0;
+    var sequenceCount = 0;
     for (var i = 0; i < manifest.tracks.length; i++) {
-        drawingCount += manifest.tracks[i].cels.length;
-        exposureCount += manifest.tracks[i].exposures.length;
+        var track = manifest.tracks[i];
+        for (var j = 0; j < track.cels.length; j++) {
+            files.push(track.cels[j].file);
+        }
+        if (track.sequence) {
+            if (track.sequence.blank) { files.push(track.sequence.blank); }
+            importCount++;
+            sequenceCount++;
+        } else {
+            importCount += track.cels.length;
+            exposureCount += track.exposures.length;
+        }
     }
-    var total = 2 * drawingCount + exposureCount + manifest.tracks.length + 2;
+    var total = files.length + importCount + exposureCount + sequenceCount + manifest.tracks.length + 2;
     var completed = 0;
     function progress(message) {
         if (typeof reportProgress === "function") { reportProgress(message, completed, total); }
@@ -26,21 +38,18 @@
         return item;
     }
 
-    function sourceFile(cel) {
-        return new File(root.fsName + "/" + cel.file);
+    function sourceFile(relative) {
+        return new File(root.fsName + "/" + relative);
     }
 
-    var checked = 0;
-    for (var i = 0; i < manifest.tracks.length; i++) {
-        for (var j = 0; j < manifest.tracks[i].cels.length; j++) {
-            progress("Checking footage " + (++checked) + "/" + drawingCount);
-            var file = sourceFile(manifest.tracks[i].cels[j]);
-            if (!file.exists) {
-                var missing = "Missing After Effects Clip Importer footage: " + file.fsName;
-                if (isBridgeCall) { throw new Error(missing); }
-                alert(missing);
-                return;
-            }
+    for (var i = 0; i < files.length; i++) {
+        progress("Checking footage " + (i + 1) + "/" + files.length);
+        var file = sourceFile(files[i]);
+        if (!file.exists) {
+            var missing = "Missing After Effects Clip Importer footage: " + file.fsName;
+            if (isBridgeCall) { throw new Error(missing); }
+            alert(missing);
+            return;
         }
     }
 
@@ -63,6 +72,52 @@
         layer.startTime = 0;
         layer.inPoint = (start - manifest.start) / manifest.fps;
         layer.outPoint = (end - manifest.start) / manifest.fps;
+        return layer;
+    }
+
+    function importFootage(file, bin, sequence) {
+        var options = new ImportOptions(sourceFile(file));
+        options.sequence = sequence;
+        var item = remember(project.importFile(options));
+        if (item.mainSource.hasAlpha) {
+            item.mainSource.alphaMode = AlphaMode.STRAIGHT;
+        }
+        item.parentFolder = bin;
+        return item;
+    }
+
+    function addSequence(comp, item, track) {
+        item.name = track.name;
+        item.mainSource.conformFrameRate = manifest.fps;
+        var layer = comp.layers.add(item);
+        layer.startTime = 0;
+        layer.timeRemapEnabled = true;
+        var remap = layer.property("ADBE Time Remapping");
+        // After Effects hides Time Remap if all its keys are removed. Keep the
+        // start key until the exposure keys have been installed.
+        for (var i = remap.numKeys; i > 1; i--) { remap.removeKey(i); }
+
+        var indices = {};
+        for (var i = 0; i < track.cels.length; i++) {
+            indices[track.cels[i].id] = i;
+        }
+        var times = [];
+        var values = [];
+        var spans = track.exposures;
+        for (var i = 0; i < spans.length; i++) {
+            if (i > 0 && spans[i - 1].end < spans[i].start) {
+                times.push((spans[i - 1].end - manifest.start) / manifest.fps);
+                values.push(track.cels.length * item.frameDuration);
+            }
+            times.push((spans[i].start - manifest.start) / manifest.fps);
+            values.push(indices[spans[i].cel] * item.frameDuration);
+        }
+        remap.setValuesAtTimes(times, values);
+        if (remap.keyTime(1) < times[0]) { remap.removeKey(1); }
+        var hold = KeyframeInterpolationType.HOLD;
+        for (var i = 1; i <= times.length; i++) { remap.setInterpolationTypeAtKey(i, hold, hold); }
+        layer.inPoint = times[0];
+        layer.outPoint = (spans[spans.length - 1].end - manifest.start) / manifest.fps;
         return layer;
     }
 
@@ -190,6 +245,7 @@
         var canvasCenter = [center[0] + bounds[0], center[1] + bounds[1]];
         var fixedSamples = null;
         var books = null;
+        var nestBooks = manifest.importFormat !== "imageSequence";
         var assets = remember(project.items.addFolder("Drawings"));
         assets.parentFolder = folder;
         var imported = 0;
@@ -203,7 +259,7 @@
                 fixedSamples = cameraSamples(camera, [canvasCenter[0] + offset[0], canvasCenter[1] + offset[1]]);
             }
             var compensation = track.cameraFixed ? fixedSamples : null;
-            if (track.kind === "animation") {
+            if (nestBooks && track.kind === "animation" && !track.sequence) {
                 if (!books) {
                     books = remember(project.items.addFolder("Books"));
                     books.parentFolder = folder;
@@ -214,29 +270,31 @@
                 var bin = remember(project.items.addFolder(track.name));
                 bin.parentFolder = assets;
             }
-            var footage = {};
-            var names = {};
-            for (var j = 0; j < track.cels.length; j++) {
-                progress("Importing footage " + (++imported) + "/" + drawingCount);
-                var cel = track.cels[j];
-                var options = new ImportOptions(sourceFile(cel));
-                options.sequence = false;
-                var item = remember(project.importFile(options));
-                if (item.mainSource.hasAlpha) {
-                    item.mainSource.alphaMode = AlphaMode.STRAIGHT;
+            if (track.sequence) {
+                progress("Importing footage " + (++imported) + "/" + importCount);
+                var item = importFootage(track.cels[0].file, bin, true);
+                progress("Mapping image sequence for " + track.name);
+                var layer = addSequence(cut, item, track);
+                applyTrackStyle(layer, track);
+                if (control) { parentArtwork(layer, control, center, canvasCenter, compensation); }
+            } else {
+                var footage = {};
+                var names = {};
+                for (var j = 0; j < track.cels.length; j++) {
+                    progress("Importing footage " + (++imported) + "/" + importCount);
+                    var cel = track.cels[j];
+                    footage[cel.id] = importFootage(cel.file, bin, false);
+                    names[cel.id] = cel.name;
                 }
-                item.parentFolder = bin;
-                footage[cel.id] = item;
-                names[cel.id] = cel.name;
-            }
-            for (var j = 0; j < track.exposures.length; j++) {
-                progress("Creating exposure layers " + (++exposures) + "/" + exposureCount);
-                var exposure = track.exposures[j];
-                var name = book ? track.name + " - " + names[exposure.cel] : track.name;
-                var layer = addLayer(book || cut, footage[exposure.cel], name, exposure.start, exposure.end);
-                if (!book) {
-                    applyTrackStyle(layer, track);
-                    if (control) { parentArtwork(layer, control, center, canvasCenter, compensation); }
+                for (var j = 0; j < track.exposures.length; j++) {
+                    progress("Creating exposure layers " + (++exposures) + "/" + exposureCount);
+                    var exposure = track.exposures[j];
+                    var name = book ? track.name + " - " + names[exposure.cel] : track.name;
+                    var layer = addLayer(book || cut, footage[exposure.cel], name, exposure.start, exposure.end);
+                    if (!book) {
+                        applyTrackStyle(layer, track);
+                        if (control) { parentArtwork(layer, control, center, canvasCenter, compensation); }
+                    }
                 }
             }
             if (book) {

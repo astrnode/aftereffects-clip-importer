@@ -1,7 +1,7 @@
 use crate::{
     camera::Camera,
     document::{Cel, Document, Metadata, Track},
-    pixels::write_png,
+    pixels::{Image, write_png},
     render::{Renderer, ae_blend},
 };
 use anyhow::{Context, Result, anyhow, ensure};
@@ -27,6 +27,22 @@ pub enum ImportScope {
     Everything,
 }
 
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ImportFormat {
+    ImageSequence,
+    #[default]
+    IndividualImages,
+}
+
+#[derive(Serialize)]
+struct ExportSequence {
+    // Cels become consecutive source frames in manifest order. The optional
+    // transparent frame comes after them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    blank: Option<String>,
+}
+
 #[derive(Serialize)]
 struct ExportCel {
     #[serde(flatten)]
@@ -46,6 +62,8 @@ struct ExportTrack {
     blend: i64,
     exposures: Vec<crate::document::Span>,
     cels: Vec<ExportCel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sequence: Option<ExportSequence>,
     ae_blend: &'static str,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     camera_fixed: bool,
@@ -62,6 +80,7 @@ impl ExportTrack {
             blend: track.blend,
             exposures: track.exposures.clone(),
             cels: Vec::new(),
+            sequence: None,
             ae_blend: ae_blend(track.blend).unwrap_or("NORMAL"),
             camera_fixed,
         }
@@ -71,6 +90,8 @@ impl ExportTrack {
 #[derive(Serialize)]
 struct Manifest<'a> {
     version: u32,
+    #[serde(rename = "importFormat")]
+    import_format: ImportFormat,
     size: [u32; 2],
     viewport: [i32; 4],
     #[serde(flatten)]
@@ -246,7 +267,14 @@ pub fn export_package_with_progress(
     crop: bool,
     progress: impl FnMut(ExportProgress),
 ) -> Result<ExportResult> {
-    export_with_scope(document, destination, crop, None, progress)
+    export(
+        document,
+        destination,
+        crop,
+        None,
+        ImportFormat::default(),
+        progress,
+    )
 }
 
 pub fn export_package_with_scope(
@@ -256,7 +284,25 @@ pub fn export_package_with_scope(
     scope: ImportScope,
     progress: impl FnMut(ExportProgress),
 ) -> Result<ExportResult> {
-    export_with_scope(document, destination, crop, Some(scope), progress)
+    export_package_with_options(
+        document,
+        destination,
+        crop,
+        scope,
+        ImportFormat::default(),
+        progress,
+    )
+}
+
+pub fn export_package_with_options(
+    document: Arc<Document>,
+    destination: &Path,
+    crop: bool,
+    scope: ImportScope,
+    format: ImportFormat,
+    progress: impl FnMut(ExportProgress),
+) -> Result<ExportResult> {
+    export(document, destination, crop, Some(scope), format, progress)
 }
 
 fn select_tracks(tracks: &[Track], scope: Option<ImportScope>) -> Vec<Cow<'_, Track>> {
@@ -281,18 +327,51 @@ fn select_tracks(tracks: &[Track], scope: Option<ImportScope>) -> Vec<Cow<'_, Tr
     }
 }
 
-fn export_with_scope(
+fn sequence_options(track: &Track, format: ImportFormat) -> Option<bool> {
+    (matches!(format, ImportFormat::ImageSequence)
+        && track.kind == "animation"
+        && !track.exposures.is_empty())
+    .then(|| {
+        // Also use the transparent frame to give a one-cel sequence two files.
+        track.cels.len() == 1
+            || track
+                .exposures
+                .windows(2)
+                .any(|pair| pair[0].end < pair[1].start)
+    })
+}
+
+fn export(
     document: Arc<Document>,
     destination: &Path,
     crop: bool,
     scope: Option<ImportScope>,
+    format: ImportFormat,
     mut progress: impl FnMut(ExportProgress),
 ) -> Result<ExportResult> {
     let selected = select_tracks(&document.metadata.tracks, scope);
-    let drawings: usize = selected.iter().map(|track| track.cels.len()).sum();
-    let exposures: usize = selected.iter().map(|track| track.exposures.len()).sum();
-    let import_steps = 2 * drawings + exposures + selected.len() + 2;
-    let total = drawings + 4;
+    let selected: Vec<_> = selected
+        .iter()
+        .map(|track| (track, sequence_options(track, format)))
+        .collect();
+    let drawings: usize = selected.iter().map(|(track, _)| track.cels.len()).sum();
+    let files = drawings
+        + selected
+            .iter()
+            .filter(|(_, blank)| *blank == Some(true))
+            .count();
+    let assembly_steps: usize = selected
+        .iter()
+        .map(|(track, sequence)| {
+            if sequence.is_some() {
+                2
+            } else {
+                track.cels.len() + track.exposures.len()
+            }
+        })
+        .sum();
+    let import_steps = files + assembly_steps + selected.len() + 2;
+    let total = files + 4;
     let mut report = |message: String, completed| {
         progress(ExportProgress {
             message,
@@ -311,11 +390,11 @@ fn export_with_scope(
         ),
         None => Renderer::new(document.clone(), crop)?,
     };
-    let mut count = 0;
     stage(destination, |root| {
         let mut tracks = Vec::new();
         let mut folders = HashSet::new();
-        for track in &selected {
+        let mut written = 0;
+        for (track, sequence) in &selected {
             let camera_fixed =
                 camera.is_some_and(|camera| !document.is_inside(track.id, camera.layer_id));
             let mut entry = ExportTrack::new(track, camera_fixed);
@@ -324,25 +403,29 @@ fn export_with_scope(
                 continue;
             }
             let group = unique(portable(&track.name), track.id, &mut folders);
-            fs::create_dir_all(root.join("footage").join(&group))?;
+            let folder = format!("footage/{group}");
+            fs::create_dir_all(root.join(&folder))?;
+            let sequence_file = |index| format!("{folder}/frame-{index:06}.png");
             let mut filenames = HashSet::new();
-            for cel in &track.cels {
-                let label = if cel.name.len() == 1 && cel.name.as_bytes()[0].is_ascii_digit() {
-                    format!("0{}", cel.name)
+            for (index, cel) in track.cels.iter().enumerate() {
+                let file = if sequence.is_some() {
+                    sequence_file(index)
                 } else {
-                    cel.name.clone()
+                    let stem = if track.kind == "animation" {
+                        let label =
+                            if cel.name.len() == 1 && cel.name.as_bytes()[0].is_ascii_digit() {
+                                format!("0{}", cel.name)
+                            } else {
+                                cel.name.clone()
+                            };
+                        format!("{group}-{}", portable(&label))
+                    } else {
+                        group.clone()
+                    };
+                    format!("{folder}/{}.png", unique(stem, cel.id, &mut filenames))
                 };
-                let stem = if track.kind == "animation" {
-                    format!("{group}-{}", portable(&label))
-                } else {
-                    group.clone()
-                };
-                let filename = format!("{}.png", unique(stem, cel.id, &mut filenames));
-                let file = format!("footage/{group}/{filename}");
-                report(
-                    format!("Exporting image {}/{}", count + 1, drawings),
-                    count + 1,
-                );
+                written += 1;
+                report(format!("Exporting image {written}/{files}"), written);
                 let image = renderer.asset(cel.id)?;
                 write_png(&image, BufWriter::new(File::create(root.join(&file))?))?;
                 entry.cels.push(ExportCel {
@@ -350,13 +433,26 @@ fn export_with_scope(
                     file,
                     empty: image.is_empty(),
                 });
-                count += 1;
+            }
+            if let Some(needs_blank) = sequence {
+                let blank = if *needs_blank {
+                    let path = sequence_file(track.cels.len());
+                    written += 1;
+                    report(format!("Exporting image {written}/{files}"), written);
+                    let image = Image::blank(renderer.size());
+                    write_png(&image, BufWriter::new(File::create(root.join(&path))?))?;
+                    Some(path)
+                } else {
+                    None
+                };
+                entry.sequence = Some(ExportSequence { blank });
             }
             tracks.push(entry);
         }
-        report("Writing the animation manifest".to_owned(), drawings + 1);
+        report("Writing the animation manifest".to_owned(), files + 1);
         let manifest = Manifest {
             version: 1,
+            import_format: format,
             size: renderer.size(),
             viewport: renderer.viewport(),
             timing: (&document.metadata).into(),
@@ -368,7 +464,7 @@ fn export_with_scope(
         serde_json::to_writer_pretty(file, &manifest)?;
         report(
             "Generating the After Effects import script".to_owned(),
-            drawings + 2,
+            files + 2,
         );
         let json = serde_json::to_string(&manifest)?;
         let mut javascript = String::with_capacity(json.len());
@@ -389,13 +485,13 @@ fn export_with_scope(
             root.join(IMPORT_SCRIPT),
             TEMPLATE.replacen("/*__CLIP_BRIDGE_DATA__*/ null", &javascript, 1),
         )?;
-        report("Saving the exported package".to_owned(), drawings + 3);
+        report("Saving the exported package".to_owned(), files + 3);
         Ok(())
     })?;
     report("Export package saved".to_owned(), total);
     Ok(ExportResult {
         script: std::path::absolute(destination.join(IMPORT_SCRIPT))?,
-        count,
+        count: drawings,
         warnings: renderer.warnings().clone(),
     })
 }

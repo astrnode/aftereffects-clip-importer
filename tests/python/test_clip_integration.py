@@ -202,7 +202,24 @@ class ViewerIntegrationTests(unittest.TestCase):
             self.assertIn("Example/Import into After Effects.jsx", package.namelist())
             manifest = json.loads(package.read("Example/manifest.json"))
             self.assertEqual(manifest["size"], [16, 12])
+            self.assertEqual(manifest["importFormat"], "individualImages")
             self.assertEqual([track["name"] for track in manifest["tracks"]], ["A", "Paper", "Ink"])
+            self.assertNotIn("sequence", manifest["tracks"][0])
+        status, content = self.request("POST", "/api/export?importFormat=imageSequence")
+        self.assertEqual(status, 200)
+        with zipfile.ZipFile(io.BytesIO(content)) as package:
+            manifest = json.loads(package.read("Example/manifest.json"))
+            self.assertEqual(manifest["importFormat"], "imageSequence")
+            animation, *static = manifest["tracks"]
+            self.assertEqual(animation["sequence"], {})
+            self.assertEqual(
+                [cel["file"] for cel in animation["cels"]],
+                ["footage/A/frame-000000.png", "footage/A/frame-000001.png"],
+            )
+            for cel in animation["cels"]:
+                self.assertIn("Example/" + cel["file"], package.namelist())
+            self.assertTrue(all("sequence" not in track for track in static))
+        self.assertEqual(self.request("POST", "/api/export?importFormat=unknown")[0], 400)
         status, content = self.request("POST", "/api/export?importScope=everything")
         self.assertEqual(status, 200)
         with zipfile.ZipFile(io.BytesIO(content)) as package:

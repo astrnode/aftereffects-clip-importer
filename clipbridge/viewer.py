@@ -157,6 +157,7 @@ class ViewerRequest(BaseHTTPRequestHandler):
                 manifest = export_package(
                     server.document, package, param("crop") == "1",
                     import_scope=param("importScope", "visibleOnTimeline"),
+                    import_format=param("importFormat", "individualImages"),
                 )
                 zip_path = Path(directory) / "package.zip"
                 with zipfile.ZipFile(zip_path, "w", allowZip64=True) as archive:

@@ -169,7 +169,7 @@ describe("desktop viewer", () => {
     expect(viewButton("Camera Crop", true)).toBeTruthy();
   });
 
-  it("uses the selected crop and artwork scope to export into the After Effects project", async () => {
+  it("uses the selected crop, artwork scope, and frame format to export into After Effects", async () => {
     const { invoke } = await startDesktop({ document: clip(), project: "Example.aep", handlers: {
       export_animation: () => ({ count: 2, warnings: [], sentToAfterEffects: true }),
     } });
@@ -179,15 +179,21 @@ describe("desktop viewer", () => {
     const everything = screen.getByRole("button", { name: "Everything", pressed: false });
     await click(everything);
     expect(visible.getAttribute("aria-pressed")).toBe("false");
+    const formats = within(screen.getByRole("group", { name: "Import frames as" }));
+    expect(formats.getByRole("button", { name: "Image Sequence", pressed: true })).toBeTruthy();
+    await click(formats.getByRole("button", { name: "Individual Images", pressed: false }));
     const titlebar = within(screen.getByRole("banner", { name: "After Effects Clip Importer" }));
     await click(titlebar.getByRole("button", { name: "Hide settings", expanded: true }));
     expect(screen.queryByRole("complementary", { name: "Settings" })).toBeNull();
     await click(titlebar.getByRole("button", { name: "Show settings", expanded: false }));
     expect(screen.getByRole("button", { name: "Everything", pressed: true })).toBe(everything);
+    expect(formats.getByRole("button", { name: "Individual Images", pressed: true })).toBeTruthy();
     await click(viewButton("Output Crop", false));
     await click(byId("export"));
     await vi.waitFor(() => expect(statusText()).toBe("Sent 2 drawings to Example.aep. · 100%"));
-    expect(invoke).toHaveBeenCalledWith("export_animation", { crop: true, importScope: "everything", operationId: 1 });
+    expect(invoke).toHaveBeenCalledWith("export_animation", {
+      crop: true, importScope: "everything", importFormat: "individualImages", operationId: 1,
+    });
     expect(byId("export").textContent).toBe("Export to After Effects");
     expect(byId("import-target").hidden).toBe(true);
   });
@@ -201,6 +207,7 @@ describe("desktop viewer", () => {
     await click(byId("export"));
     expect(statusText()).toBe("Choose where to save the exported drawings · 0%");
     expect(byId("export").disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "Individual Images" }).disabled).toBe(true);
     const onProgress = events.get("export-progress");
     await act(async () => onProgress({ payload: { operationId: 1, message: "Exporting image 1/4", percent: 16 } }));
     expect(statusText()).toBe("Exporting image 1/4 · 16%");
@@ -213,7 +220,9 @@ describe("desktop viewer", () => {
     await act(async () => complete({ count: 4, sentToAfterEffects: true, importStatus: { status: "complete" } }));
     expect(statusText()).toBe("Imported 4 drawings into Example.aep. · 100%");
     expect(byId("export").disabled).toBe(false);
-    expect(invoke).toHaveBeenCalledWith("export_animation", { crop: false, importScope: "visibleOnTimeline", operationId: 1 });
+    expect(invoke).toHaveBeenCalledWith("export_animation", {
+      crop: false, importScope: "visibleOnTimeline", importFormat: "imageSequence", operationId: 1,
+    });
     await act(async () => onProgress({ payload: { operationId: 1, message: "Late update", percent: 90 } }));
     expect(statusText()).toBe("Imported 4 drawings into Example.aep. · 100%");
     await click(screen.getByRole("button", { name: "Dismiss notification" }));
@@ -382,7 +391,7 @@ it("uses the browser file picker, handles drag feedback, and downloads the expor
       case "/api/timeline?id=2":
         return { ok: true, json: async () => clip({ timelineId: 2 }) };
       case "/api/frame?frame=2&crop=0":
-      case "/api/export?crop=0&importScope=visibleOnTimeline":
+      case "/api/export?crop=0&importScope=visibleOnTimeline&importFormat=imageSequence":
         return { ok: true, blob: async () => new Blob() };
       default:
         throw new Error("Unexpected viewer route: " + path);

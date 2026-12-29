@@ -2,8 +2,8 @@
 
 use anyhow::{Context, Result, ensure};
 use clip_core::{
-    Document, ExportResult, ImportScope, Metadata, Renderer, export_package_with_scope,
-    suggested_destination, write_png,
+    Document, ExportResult, ImportFormat, ImportScope, Metadata, Renderer,
+    export_package_with_options, suggested_destination, write_png,
 };
 use import_progress::{ImportProgressFile, ImportUpdate, ProgressMessage};
 
@@ -359,6 +359,7 @@ async fn camera_outline(
 async fn export_animation(
     crop: bool,
     import_scope: Option<ImportScope>,
+    import_format: Option<ImportFormat>,
     operation_id: Option<u64>,
     desktop: State<'_, Desktop>,
     app: AppHandle,
@@ -391,6 +392,7 @@ async fn export_animation(
             &parent.into_path()?,
             crop,
             import_scope.unwrap_or_default(),
+            import_format.unwrap_or_default(),
             |progress| {
                 if let Some(operation_id) = operation_id {
                     let _ = window.emit(
@@ -414,6 +416,7 @@ fn export_to(
     parent: &Path,
     crop: bool,
     import_scope: ImportScope,
+    import_format: ImportFormat,
     mut progress: impl FnMut(ProgressMessage),
 ) -> Result<ExportReceipt> {
     let (has_handoff, tracks_import) = {
@@ -428,12 +431,10 @@ fn export_to(
         )
     };
     let handoff_units = usize::from(has_handoff);
-    // The import validates and imports each drawing, builds each exposure and track,
-    // then creates and opens the composition. Count the work rather than elapsed time.
     let mut import_units = 0;
     let mut export_units = 0;
     let destination = suggested_destination(parent, &document.metadata.name);
-    let result = export_package_with_scope(document, &destination, crop, import_scope, |update| {
+    let result = export_package_with_options(document, &destination, crop, import_scope, import_format, |update| {
         export_units = update.total;
         import_units = if tracks_import { update.import_steps } else { 0 };
         progress(ProgressMessage::new(update.message, update.completed,

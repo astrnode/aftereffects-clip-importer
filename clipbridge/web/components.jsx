@@ -26,6 +26,11 @@ const importScopes = [
   },
 ];
 
+const importFormats = [
+  { value: "imageSequence", label: "Image Sequence" },
+  { value: "individualImages", label: "Individual Images" },
+];
+
 function Titlebar({ macTitlebar, clip, busy, view, views, settingsOpen, toggleSettings, actions }) {
   return (
     <header className={macTitlebar ? "topbar topbar-macos" : "topbar"} aria-label="After Effects Clip Importer">
@@ -52,7 +57,7 @@ function Titlebar({ macTitlebar, clip, busy, view, views, settingsOpen, toggleSe
   );
 }
 
-function ImportSettings({ clip, project, busy, importScope, expanded, actions }) {
+function ImportSettings({ clip, project, busy, importScope, importFormat, expanded, actions }) {
   const timelines = clip?.timelines.length ? clip.timelines : [{ id: clip?.timelineId, name: clip?.timeline }];
   const timelineOptions = timelines.map(({ id, name }) => ({ value: String(id), label: name }));
   const filename = clip && `${clip.name}.clip`;
@@ -90,14 +95,23 @@ function ImportSettings({ clip, project, busy, importScope, expanded, actions })
         )}
         <section className="import-settings-section" aria-labelledby="import-options-title">
           <h3 id="import-options-title">Import settings</h3>
-          <div id="import-scope-label">Artwork to import</div>
-          <ButtonGroup className="segmented-control import-scope" aria-labelledby="import-scope-label">
+          <div className="import-option-label" id="import-scope-label">Artwork to import</div>
+          <ButtonGroup className="segmented-control import-options" aria-labelledby="import-scope-label">
             {importScopes.map(({ value, label, description }) => (
               <Tooltip key={value} inline disabled={!expanded} title={description}>
                 <Button size="sm" variant="text" aria-pressed={importScope === value} disabled={busy} onClick={() => actions.selectImportScope(value)}>
                   {label}
                 </Button>
               </Tooltip>
+            ))}
+          </ButtonGroup>
+          <div className="import-option-label" id="import-format-label">Import frames as</div>
+          <ButtonGroup className="segmented-control import-options" aria-labelledby="import-format-label">
+            {importFormats.map(({ value, label }) => (
+              <Button key={value} size="sm" variant="text" aria-pressed={importFormat === value} disabled={busy}
+                onClick={() => actions.selectImportFormat(value)}>
+                {label}
+              </Button>
             ))}
           </ButtonGroup>
         </section>
@@ -122,7 +136,7 @@ function TimelineIndicator({ innerProps }) {
 
 export function Viewer({
   clip, busy, project, dragging, message, view, views, frame,
-  hiddenTracks, playing, previewURL, camera, importScope, macTitlebar, actions,
+  hiddenTracks, playing, previewURL, camera, importScope, importFormat, macTitlebar, actions,
 }) {
   const [settingsExpanded, setSettingsExpanded] = React.useState(true);
   const settingsOpen = Boolean(clip) && settingsExpanded;
@@ -229,7 +243,8 @@ export function Viewer({
             )}
           </footer>
         </div>
-        <ImportSettings clip={clip} project={project} busy={busy} importScope={importScope} expanded={settingsOpen} actions={actions} />
+        <ImportSettings clip={clip} project={project} busy={busy} importScope={importScope}
+          importFormat={importFormat} expanded={settingsOpen} actions={actions} />
       </div>
     </>
   );
