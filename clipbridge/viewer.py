@@ -82,7 +82,9 @@ class ViewerRequest(BaseHTTPRequestHandler):
         static = {"/": ("index.html", "text/html"), "/index.css": ("index.css", "text/css"),
                   "/viewer.js": ("viewer.js", "text/javascript"), "/icon.png": ("icon.png", "image/png"),
                   "/panel-right.svg": ("panel-right.svg", "image/svg+xml"),
-                  "/dropdown-chevron.svg": ("dropdown-chevron.svg", "image/svg+xml")}
+                  "/dropdown-chevron.svg": ("dropdown-chevron.svg", "image/svg+xml"),
+                  "/image-sequence-tooltip.png": ("image-sequence-tooltip.png", "image/png"),
+                  "/individual-images-tooltip.png": ("individual-images-tooltip.png", "image/png")}
         if method == "GET" and target.path in static:
             file, kind = static[target.path]
             self._respond((ASSETS / file).read_bytes(), kind)

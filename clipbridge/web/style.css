@@ -46,9 +46,24 @@ main { display: flex; flex: 1; flex-direction: column; width: 100%; max-width: 1
 .segmented-control [aria-pressed="true"] { background: var(--settings-selection); }
 .toolbar-views { height: 33px; }
 .toolbar-views button { font-size: 13px; line-height: 17px; }
-.import-options { width: 100%; max-width: 245px; height: 36px; }
-.import-options > span { flex: 1; }
-.import-options button { font-size: 12px; line-height: 15px; }
+.import-options { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; max-width: 245px; height: 36px; }
+.import-options > span { grid-area: 1 / 1; max-width: none; pointer-events: none; }
+.import-options > span + span { justify-content: flex-end; }
+.import-options button { flex: 0 0 50%; pointer-events: auto; font-size: 12px; line-height: 15px; }
+.settings-tooltip { width: min(304px, calc(100vw - 24px)); max-width: none; padding: 0; border-radius: 8px; filter: drop-shadow(0 5px 8px #0000005e); }
+.settings-tooltip > svg { scale: 2; }
+.import-format-preview { display: block; position: relative; overflow: hidden; aspect-ratio: 304 / 171; border-radius: 8px 8px 0 0; }
+.import-format-preview img { position: absolute; max-width: none; height: auto; }
+.import-format-preview[data-format="imageSequence"] img { width: 230.156%; left: -30.155%; top: -12.503%; }
+.import-format-preview[data-format="individualImages"] img { width: 283.906%; left: -48.908%; top: -20.275%; }
+.settings-tooltip-description { display: block; padding: 10px 12px 12px; color: #a4a9b2; font-size: 13px; line-height: 17px; }
+@media (min-width: 601px) {
+  /* Both options anchor at the drawer edge. */
+  .import-options > span { margin-left: -16px; padding-left: 16px; }
+  /* Keep the taller illustrated card above the row and its arrow centered. */
+  .import-options-illustrated > span { margin-block: -184px; padding-block: 184px; }
+  .settings-tooltip > svg { translate: 5px 0; }
+}
 .settings-footer { display: grid; gap: 8px; flex: none; padding: 14px 19px; border-top: 1px solid var(--settings-border); }
 #import-target { font-size: 12px; overflow-wrap: anywhere; }
 .settings-footer button { width: 100%; min-height: 36px; font-size: 14px; font-weight: 400; }

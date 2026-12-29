@@ -198,6 +198,49 @@ describe("desktop viewer", () => {
     expect(byId("import-target").hidden).toBe(true);
   });
 
+  it("shows the matching illustrated tooltip when each frame format receives focus", async () => {
+    await startDesktop({ document: clip() });
+    const settings = within(screen.getByRole("group", { name: "Import frames as" }));
+    const entry = new DOMParser().parseFromString(html, "text/html");
+    const preloadedImages = Array.from(entry.head.querySelectorAll('link[rel="preload"][as="image"]'))
+      .map(link => link.getAttribute("href"));
+    const options = [
+      ["Image Sequence", "image-sequence-tooltip.png", "exposure timing preserved using time remapping"],
+      ["Individual Images", "individual-images-tooltip.png", "separate images in a precomp"],
+    ];
+    for (const [label, file, description] of options) {
+      expect(preloadedImages).toContain("./" + file);
+      const button = settings.getByRole("button", { name: label });
+      await act(async () => button.focus());
+      const tooltip = screen.getByRole("tooltip");
+      expect(button.getAttribute("aria-describedby")).toBe(tooltip.id);
+      expect(tooltip.textContent).toContain(description);
+      expect(tooltip.querySelector("img").getAttribute("src")).toContain(file);
+      await act(async () => fireEvent.keyDown(button, { key: "Escape" }));
+      expect(screen.queryByRole("tooltip")).toBeNull();
+    }
+  });
+
+  it("shows a text-only settings tooltip for each artwork scope", async () => {
+    await startDesktop({ document: clip() });
+    const scopes = within(screen.getByRole("group", { name: "Artwork to import" }));
+    const options = [
+      ["Visible on Timeline", "Includes visible artwork and cels used anywhere in the selected timeline."],
+      ["Everything", "Includes hidden artwork and cels that aren’t assigned to the timeline."],
+    ];
+    for (const [label, description] of options) {
+      const button = scopes.getByRole("button", { name: label });
+      await act(async () => button.focus());
+      const tooltip = screen.getByRole("tooltip");
+      expect(button.getAttribute("aria-describedby")).toBe(tooltip.id);
+      expect(tooltip.classList.contains("settings-tooltip")).toBe(true);
+      expect(tooltip.textContent).toBe(description);
+      expect(tooltip.querySelector("img")).toBeNull();
+      await act(async () => fireEvent.keyDown(button, { key: "Escape" }));
+      expect(screen.queryByRole("tooltip")).toBeNull();
+    }
+  });
+
   it("shows actual export and import progress until the composition is complete", async () => {
     let complete;
     const operation = new Promise(resolve => { complete = resolve; });
