@@ -48,6 +48,11 @@ fn desktop_commands_open_switch_preview_and_query_the_document() -> Result<()> {
                 .await
                 .is_err()
         );
+        assert!(
+            render_preview(2, None, PreviewView::CameraCrop, desktop())
+                .await
+                .is_err()
+        );
         assert_eq!(camera_outline(2, desktop()).await?, None);
         assert_eq!(select_timeline(2, desktop()).await?.timeline_id, 2);
         assert!(select_timeline(47, desktop()).await.is_err());
@@ -136,18 +141,42 @@ fn desktop_export_keeps_the_package_if_the_handoff_fails() -> Result<()> {
     let document = Arc::new(Document::open(FIXTURE, None)?);
 
     fs::write(&result, b"existing")?;
-    let receipt = export_to(&desktop, document.clone(), &destination, true, |_| {})?;
+    let receipt = export_to(
+        &desktop,
+        document.clone(),
+        &destination,
+        true,
+        ImportScope::default(),
+        ImportFormat::default(),
+        |_| {},
+    )?;
     assert!(receipt.result.script.is_file());
     assert!(!receipt.sent_to_after_effects);
     assert!(receipt.handoff_error.is_some());
     assert_eq!(fs::read(&result)?, b"existing");
 
     fs::remove_file(&result)?;
-    let receipt = export_to(&desktop, document.clone(), &destination, true, |_| {})?;
+    let receipt = export_to(
+        &desktop,
+        document.clone(),
+        &destination,
+        true,
+        ImportScope::default(),
+        ImportFormat::default(),
+        |_| {},
+    )?;
     assert!(receipt.sent_to_after_effects);
     assert!(receipt.handoff_error.is_none());
     assert_ne!(fs::read(&result)?, b"existing");
-    let receipt = export_to(&desktop, document.clone(), &destination, true, |_| {})?;
+    let receipt = export_to(
+        &desktop,
+        document.clone(),
+        &destination,
+        true,
+        ImportScope::default(),
+        ImportFormat::default(),
+        |_| {},
+    )?;
     assert!(!receipt.sent_to_after_effects);
     assert!(receipt.handoff_error.is_none());
     assert!(
@@ -156,6 +185,8 @@ fn desktop_export_keeps_the_package_if_the_handoff_fails() -> Result<()> {
             document,
             &destination.join("missing"),
             false,
+            ImportScope::default(),
+            ImportFormat::default(),
             |_| {}
         )
         .is_err()
@@ -212,9 +243,15 @@ fn desktop_export_reports_progress_until_after_effects_finishes() -> Result<()> 
         Ok(())
     });
     let mut updates = Vec::new();
-    let receipt = export_to(&desktop, document, &destination, false, |progress| {
-        updates.push(progress)
-    })?;
+    let receipt = export_to(
+        &desktop,
+        document,
+        &destination,
+        false,
+        ImportScope::default(),
+        ImportFormat::default(),
+        |progress| updates.push(progress),
+    )?;
     host.join().expect("simulated After Effects")?;
     assert!(receipt.sent_to_after_effects);
     assert!(matches!(
@@ -291,7 +328,15 @@ fn desktop_export_still_sends_the_package_if_progress_cannot_be_created() -> Res
     let document = Arc::new(Document::open(FIXTURE, None)?);
     let destination = folder.path().join("output");
     fs::create_dir(&destination)?;
-    let receipt = export_to(&desktop, document, &destination, false, |_| {})?;
+    let receipt = export_to(
+        &desktop,
+        document,
+        &destination,
+        false,
+        ImportScope::default(),
+        ImportFormat::default(),
+        |_| {},
+    )?;
     assert!(receipt.sent_to_after_effects);
     assert!(matches!(
         receipt.import_status,

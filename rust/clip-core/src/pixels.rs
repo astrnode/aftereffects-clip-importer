@@ -90,13 +90,68 @@ impl Image {
         self.pixels().all(|pixel| pixel[3] == 0)
     }
 
-    pub fn preview(&self, edge: u32) -> Option<Self> {
-        let long = self.width.max(self.height);
+    pub(crate) fn fit([width, height]: [u32; 2], edge: u32) -> [u32; 2] {
+        let long = width.max(height);
         if edge == 0 || long <= edge {
+            return [width, height];
+        }
+        [width, height].map(|dimension| {
+            (u64::from(dimension) * u64::from(edge) / u64::from(long)).max(1) as u32
+        })
+    }
+
+    /// Sample in pixel-center coordinates, interpolating in premultiplied alpha.
+    pub(crate) fn sample(&self, [x, y]: [f64; 2]) -> [u8; 4] {
+        if !(-1.0..f64::from(self.width)).contains(&x)
+            || !(-1.0..f64::from(self.height)).contains(&y)
+        {
+            return [0; 4];
+        }
+        let left = x.floor() as i32;
+        let top = y.floor() as i32;
+        let dx = x - f64::from(left);
+        let dy = y - f64::from(top);
+        let pixels = self.rgba.as_chunks::<4>().0;
+        let at = |x: i32, y: i32| {
+            if (0..self.width as i32).contains(&x) && (0..self.height as i32).contains(&y) {
+                pixels[y as usize * self.width as usize + x as usize]
+            } else {
+                [0; 4]
+            }
+        };
+        if dx == 0.0 && dy == 0.0 {
+            return at(left, top);
+        }
+        let mut channels = [0.0; 4];
+        for (pixel, weight) in [
+            (at(left, top), (1.0 - dx) * (1.0 - dy)),
+            (at(left + 1, top), dx * (1.0 - dy)),
+            (at(left, top + 1), (1.0 - dx) * dy),
+            (at(left + 1, top + 1), dx * dy),
+        ] {
+            let alpha = f64::from(pixel[3]) * weight;
+            for i in 0..3 {
+                channels[i] += f64::from(pixel[i]) * alpha;
+            }
+            channels[3] += alpha;
+        }
+        let alpha = channels[3];
+        if alpha < 0.5 {
+            return [0; 4];
+        }
+        [
+            (channels[0] / alpha).round() as u8,
+            (channels[1] / alpha).round() as u8,
+            (channels[2] / alpha).round() as u8,
+            alpha.round() as u8,
+        ]
+    }
+
+    pub fn preview(&self, edge: u32) -> Option<Self> {
+        let [out_width, out_height] = Self::fit([self.width, self.height], edge);
+        if [out_width, out_height] == [self.width, self.height] {
             return None;
         }
-        let out_width = (self.width as u64 * edge as u64 / long as u64).max(1) as u32;
-        let out_height = (self.height as u64 * edge as u64 / long as u64).max(1) as u32;
         let mut output = Self::blank([out_width, out_height]);
         let scale = |position: u32, from: u32, to: u32| {
             (u64::from(position) * u64::from(to) / u64::from(from)) as u32

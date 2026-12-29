@@ -28,6 +28,17 @@ pub(crate) struct CameraFrame {
 }
 
 impl Camera {
+    pub fn fixed_outline(&self) -> [[f64; 2]; 4] {
+        let [x, y] = self.fixed_offset.map(|offset| -offset);
+        let [width, height] = self.size.map(f64::from);
+        [
+            [x, y],
+            [x + width, y],
+            [x + width, y + height],
+            [x, y + height],
+        ]
+    }
+
     pub fn read(
         layer_id: i64,
         snapshot: &[u8],

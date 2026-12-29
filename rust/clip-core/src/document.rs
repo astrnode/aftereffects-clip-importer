@@ -1,5 +1,5 @@
 use crate::{
-    camera::Camera,
+    camera::{Camera, CameraFrame},
     container::Container,
     pixels::Rect,
     timeline::{Action, read_actions, read_camera_actions},
@@ -202,8 +202,7 @@ impl Document {
     /// Camera corners in clockwise order, normalized to the camera preview image.
     pub fn camera_outline(&self, frame: i32) -> Option<[[f64; 2]; 4]> {
         let camera = self.camera.as_ref()?;
-        let index = usize::try_from(frame.checked_sub(self.metadata.start)?).ok()?;
-        let sample = camera.frames.get(index)?;
+        let sample = self.camera_frame(frame)?;
         let viewport = self.camera_preview_viewport()?;
         let [x0, y0, _, _] = viewport.0;
         let [width, height] = viewport.size();
@@ -213,6 +212,11 @@ impl Document {
                 (y - f64::from(y0)) / f64::from(height),
             ]
         }))
+    }
+
+    pub(crate) fn camera_frame(&self, frame: i32) -> Option<&CameraFrame> {
+        let index = usize::try_from(frame.checked_sub(self.metadata.start)?).ok()?;
+        self.camera.as_ref()?.frames.get(index)
     }
 
     pub(crate) fn layer_visible(&self, id: Id) -> bool {
@@ -654,17 +658,13 @@ impl Tracks<'_> {
                 self.add(child, ancestors, visible, opacity);
             }
             ancestors.pop();
-        } else if !ancestors.is_empty()
-            && visible
-            && !matches!(layer.kind, 512 | 800)
-            && !layer.draft
-        {
+        } else if !ancestors.is_empty() && !matches!(layer.kind, 512 | 800) && !layer.draft {
             let exposures = self.spans(id, ancestors, None);
             let name = layer.name.clone();
             self.tracks.push(Track {
                 id,
                 name: name.clone(),
-                visible: true,
+                visible,
                 opacity,
                 blend: layer.blend,
                 kind: "static",
