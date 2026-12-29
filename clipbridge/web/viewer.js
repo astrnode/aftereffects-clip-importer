@@ -26,6 +26,7 @@ let view = "canvas";
 let views = viewOptions(null);
 let hiddenTracks = false;
 let importScope = "visibleOnTimeline";
+let importFormat = "imageSequence";
 let dragging = false;
 let notice = { text: "", error: false, percent: null };
 let exportOperation = 0;
@@ -34,13 +35,13 @@ let activeExport = null;
 function render() {
   root.render(React.createElement(Viewer, {
     clip, busy, project: afterEffectsProject, dragging, message: notice,
-    view, views, frame: currentFrame, importScope, macTitlebar,
+    view, views, frame: currentFrame, importScope, importFormat, macTitlebar,
     hiddenTracks, playing: raf !== null, previewURL: pictureURL,
     camera: Boolean(pictureOutline && view === "camera"),
     actions: {
       chooseFile, load, dropFiles, rejectFiles, selectTimeline, selectView,
       playback, scrub: scrubFrame, drawCameraGuide,
-      showHiddenTracks, selectImportScope, exportAnimation,
+      showHiddenTracks, selectImportScope, selectImportFormat, exportAnimation,
       dismissMessage: () => message(""),
     },
   }));
@@ -122,6 +123,11 @@ function showHiddenTracks(checked) {
 
 function selectImportScope(scope) {
   importScope = scope;
+  render();
+}
+
+function selectImportFormat(format) {
+  importFormat = format;
   render();
 }
 
@@ -318,7 +324,7 @@ async function exportAnimation() {
   try {
     const crop = view === "crop";
     if (desktop) {
-      const receipt = await desktop.core.invoke("export_animation", {crop, importScope, operationId: activeExport});
+      const receipt = await desktop.core.invoke("export_animation", {crop, importScope, importFormat, operationId: activeExport});
       if (!receipt) {
         message("");
         return;
@@ -343,7 +349,7 @@ async function exportAnimation() {
       }
       return;
     }
-    const response = await request("/api/export?" + new URLSearchParams({crop: Number(crop), importScope}), {method: "POST"});
+    const response = await request("/api/export?" + new URLSearchParams({crop: Number(crop), importScope, importFormat}), {method: "POST"});
     const url = URL.createObjectURL(await response.blob());
     const link = document.createElement("a");
     link.href = url;

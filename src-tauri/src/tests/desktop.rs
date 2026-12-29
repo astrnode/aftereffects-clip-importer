@@ -147,6 +147,7 @@ fn desktop_export_keeps_the_package_if_the_handoff_fails() -> Result<()> {
         &destination,
         true,
         ImportScope::default(),
+        ImportFormat::default(),
         |_| {},
     )?;
     assert!(receipt.result.script.is_file());
@@ -161,6 +162,7 @@ fn desktop_export_keeps_the_package_if_the_handoff_fails() -> Result<()> {
         &destination,
         true,
         ImportScope::default(),
+        ImportFormat::default(),
         |_| {},
     )?;
     assert!(receipt.sent_to_after_effects);
@@ -172,6 +174,7 @@ fn desktop_export_keeps_the_package_if_the_handoff_fails() -> Result<()> {
         &destination,
         true,
         ImportScope::default(),
+        ImportFormat::default(),
         |_| {},
     )?;
     assert!(!receipt.sent_to_after_effects);
@@ -183,6 +186,7 @@ fn desktop_export_keeps_the_package_if_the_handoff_fails() -> Result<()> {
             &destination.join("missing"),
             false,
             ImportScope::default(),
+            ImportFormat::default(),
             |_| {}
         )
         .is_err()
@@ -245,6 +249,7 @@ fn desktop_export_reports_progress_until_after_effects_finishes() -> Result<()> 
         &destination,
         false,
         ImportScope::default(),
+        ImportFormat::default(),
         |progress| updates.push(progress),
     )?;
     host.join().expect("simulated After Effects")?;
@@ -329,6 +334,7 @@ fn desktop_export_still_sends_the_package_if_progress_cannot_be_created() -> Res
         &destination,
         false,
         ImportScope::default(),
+        ImportFormat::default(),
         |_| {},
     )?;
     assert!(receipt.sent_to_after_effects);
